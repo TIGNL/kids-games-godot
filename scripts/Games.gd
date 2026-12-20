@@ -473,15 +473,23 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 					var inside: bool = absf(cur.x - tgt.x) < half and absf(cur.y - tgt.y) < half
 					var right: bool = int(tile_element["id"]) == int(element["id"])
 					if inside and right:
-						# مغناطيس: البلاطة تنطبق تماماً على الخانة
-						tile.position = target.position + target.size * 0.5 - tile.size * 0.5
+						# مغناطيس سلس: تنطبق البلاطة على الخانة بحركة ناعمة كعودتها
 						state["locked"] = true
+						state["returning"] = idx
 						silhouette.modulate = Color(1, 1, 1, 1)
 						var tint := Color(item_color.r, item_color.g, item_color.b, 0.2)
 						target.add_theme_stylebox_override("panel", Ui.flat(tint, 28, 3, border_color))
 						Ui.sfx(tile, "sparkle")
 						_burst(fx, target.get_global_rect().get_center(), element)
-						_later(tile, 0.52, on_done)
+						var dest := target.position + target.size * 0.5 - tile.size * 0.5
+						var snap := tile.create_tween()
+						snap.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+						snap.tween_property(tile, "position", dest, 0.42)
+						snap.finished.connect(func() -> void:
+							if int(state["returning"]) == idx:
+								state["returning"] = -1
+						)
+						_later(tile, 0.80, on_done)
 					else:
 						var moved: float = tile.position.distance_to(home[idx])
 						var blame: bool = inside or moved >= 60.0
@@ -516,6 +524,8 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 			var t: Panel = tile_nodes[i]
 			t.size = Vector2(s, s)
 			if int(state["returning"]) == i:
+				continue
+			if bool(state["locked"]):
 				continue
 			if not (bool(state["dragging"]) and int(state["active"]) == i):
 				t.position = home[i]
@@ -598,6 +608,9 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 		"visuals": visuals,
 		"element_holder": element_holder,
 		"fx": fx,
+		# وضع الكأس1 أثناء الرفع/الكشف — يقرأه layout حتى لا يقفز
+		"cup1_y": [0.0],
+		"cup1_rot": [0.0],
 	}
 
 	for cup_id in 3:
@@ -615,23 +628,55 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 			return
 		var slot_w: float = w / 3.0
 		var slots: Array = st["slots"]
+		var cy: Array = st["cup1_y"]
+		var cr: Array = st["cup1_rot"]
 		for cid2 in 3:
 			var cb: Button = cups[cid2]
 			var slot: int = slots.find(cid2)
 			cb.size = Vector2(slot_w, 150.0)
-			cb.position = Vector2(slot * slot_w, 0.0)
 			cb.pivot_offset = Vector2(slot_w * 0.5, 75.0)
+			var y := 0.0
+			var rot := 0.0
+			if cid2 == 1:
+				y = float(cy[0])
+				rot = float(cr[0])
+			cb.position = Vector2(slot * slot_w, y)
+			cb.rotation = rot
 		var eslot: int = slots.find(1)
 		element_holder.position = Vector2(eslot * slot_w, 0.0)
 		element_holder.size = Vector2(slot_w, 150.0)
 
+	# انزلاق الكؤوس إلى خاناتها الجديدة بحركة ناعمة — تُتبع بالعين أثناء الخلط
+	var slide := func(dur: float) -> void:
+		var w: float = arena.size.x
+		if w <= 0.0:
+			return
+		var slot_w: float = w / 3.0
+		var slots: Array = st["slots"]
+		var cy: Array = st["cup1_y"]
+		var cr: Array = st["cup1_rot"]
+		cy[0] = 0.0
+		cr[0] = 0.0
+		for cid2 in 3:
+			var cb: Button = cups[cid2]
+			var dest := Vector2(slots.find(cid2) * slot_w, 0.0)
+			var tw := cb.create_tween()
+			tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+			tw.tween_property(cb, "position", dest, dur)
+			tw.parallel().tween_property(cb, "rotation", 0.0, dur)
+		var eslot: int = slots.find(1)
+		var tw2 := element_holder.create_tween()
+		tw2.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+		tw2.tween_property(element_holder, "position", Vector2(eslot * slot_w, 0.0), dur)
+
+	st["slide"] = slide
 	arena.resized.connect(layout)
 	layout.call_deferred()
-	_shell_run(st, layout)
+	_shell_run(st)
 	return root
 
 
-static func _shell_run(st: Dictionary, layout: Callable) -> void:
+static func _shell_run(st: Dictionary) -> void:
 	var arena: Control = st["arena"]
 	if not arena.is_inside_tree():
 		await arena.tree_entered
@@ -641,10 +686,32 @@ static func _shell_run(st: Dictionary, layout: Callable) -> void:
 	await scene_tree.create_timer(1.3).timeout
 	if not is_instance_valid(arena):
 		return
-	(st["top_holder"] as Control).visible = false
+
+	# ١) تتلاشى العرضة العلوية — مكانها يبقى حتى لا تقفز الشاشة
+	var top := st["top_holder"] as Control
+	var fade := top.create_tween()
+	fade.tween_property(top, "modulate", Color(1, 1, 1, 0.0), 0.40)
+
 	var prompt: Label = st["prompt"]
 	var element: Dictionary = st["element"]
 	prompt.text = "أين %s؟" % element["label"]
+
+	# ٢) يُرفع الكأس الذي تحته العنصر — ترى الطفل أي كوب يحمل الهدف
+	var cup1: Button = st["cups"][1]
+	var cy: Array = st["cup1_y"]
+	var cr: Array = st["cup1_rot"]
+	cy[0] = -118.0
+	cr[0] = deg_to_rad(-8.0)
+	var lift := cup1.create_tween()
+	lift.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	lift.tween_property(cup1, "position", Vector2(cup1.position.x, -118.0), 0.45)
+	lift.parallel().tween_property(cup1, "rotation", deg_to_rad(-8.0), 0.45)
+	await scene_tree.create_timer(1.1).timeout
+	if not is_instance_valid(arena):
+		return
+
+	# ٣) الخلط: تبادل الخانات مع انزلاق ناعم تُتبعه العين — لا قفز مفاجئ
+	var slide: Callable = st["slide"]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(element["id"]) * 13 + 3
 	var slots: Array = st["slots"]
@@ -656,7 +723,7 @@ static func _shell_run(st: Dictionary, layout: Callable) -> void:
 		var tmp = slots[a]
 		slots[a] = slots[b]
 		slots[b] = tmp
-		layout.call()
+		slide.call(0.40)
 		await scene_tree.create_timer(0.58).timeout
 		if not is_instance_valid(arena):
 			return
@@ -686,13 +753,21 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 	vis.border_color = Color("66BB6A")
 	vis.edge_width = 4.0
 	vis.queue_redraw()
-	b.position.y -= 78.0
-	b.rotation = deg_to_rad(-13.0)
+	# رفع الكأس كاملاً ليظهر العنصر تحته بوضوح
+	var cy: Array = st["cup1_y"]
+	var cr: Array = st["cup1_rot"]
+	cy[0] = -118.0
+	cr[0] = deg_to_rad(-8.0)
+	var reveal := b.create_tween()
+	reveal.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	reveal.tween_property(b, "position", Vector2(b.position.x, -118.0), 0.45)
+	reveal.parallel().tween_property(b, "rotation", deg_to_rad(-8.0), 0.45)
 	Ui.sfx(b, "sparkle")
 	var fxv: Control = st.get("fx", null)
-	_burst(fxv, b.get_global_rect().get_center(), element)
+	var eh: Control = st["element_holder"]
+	_burst(fxv, eh.get_global_rect().get_center(), element)
 	Ui.say("أحسنتِ! %s" % element["label"])
-	_later(b, 0.7, on_done)
+	_later(b, 0.85, on_done)
 
 
 # ============ 4+5) البالونات وفقاعات الصابون ============
@@ -811,8 +886,8 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			Ui.sfx(b, "pop")
 			counter.text = "%d / 5" % popped[0]
 			counter.add_theme_color_override("font_color", Color("4CAF50") if popped[0] >= 5 else world_color)
+			_burst(fx, b.get_global_rect().get_center(), element)
 			if popped[0] >= 5:
-				_burst(fx, b.get_global_rect().get_center(), element)
 				_later(b, 0.4, on_done)
 		)
 		entries.append({"button": b, "xf": xf, "phase": phase})
@@ -925,8 +1000,14 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 				busy[0] = true
 				var a: int = open[0]
 				var c: int = open[1]
+				var paired: bool = int(cards[a]["id"]) == int(cards[c]["id"])
+				# القصاصات فوراً عند التطابق — بلا انتظار الكشف، بلون البطاقة المتطابقة
+				if paired:
+					var pair_el: Dictionary = cards[a]
+					var mid: Vector2 = (bgs[a].get_global_rect().get_center() + bgs[c].get_global_rect().get_center()) * 0.5
+					_burst(fx, mid, pair_el)
 				_later(b, 0.65, func() -> void:
-					if int(cards[a]["id"]) == int(cards[c]["id"]):
+					if paired:
 						matched[a] = true
 						matched[c] = true
 						flipped[a] = false
@@ -935,8 +1016,6 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 						render.call(c)
 						busy[0] = false
 						if int(cards[a]["id"]) == int(element["id"]):
-							var mid: Vector2 = (bgs[a].get_global_rect().get_center() + bgs[c].get_global_rect().get_center()) * 0.5
-							_burst(fx, mid, element)
 							on_done.call()
 					else:
 						flipped[a] = false
