@@ -2,6 +2,7 @@ class_name Ui
 extends RefCounted
 
 ## مساعدات واجهة مشتركة: الخط العربي، الألوان، الأزرار، الأصوات، النطق.
+## كل القياسات بوحدات منطقية ≈ dp (الشاشة 360×640).
 
 const CREAM := Color("FBF6EF")
 const INK := Color("3E3A34")
@@ -31,10 +32,11 @@ static func label(text: String, size: int, color: Color = INK) -> Label:
 	l.add_theme_font_override("font", font())
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
 
 
-static func flat(color: Color, radius: int = 28, border: int = 0, border_color: Color = Color.TRANSPARENT) -> StyleBoxFlat:
+static func flat(color: Color, radius: int = 16, border: int = 0, border_color: Color = Color.TRANSPARENT) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = color
 	sb.set_corner_radius_all(radius)
@@ -44,67 +46,72 @@ static func flat(color: Color, radius: int = 28, border: int = 0, border_color: 
 	return sb
 
 
-static func panel(color: Color, radius: int = 28, border: int = 0, border_color: Color = Color.TRANSPARENT) -> Panel:
+static func panel(color: Color, radius: int = 16, border: int = 0, border_color: Color = Color.TRANSPARENT) -> Panel:
 	var p := Panel.new()
 	p.add_theme_stylebox_override("panel", flat(color, radius, border, border_color))
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return p
 
 
-static func button(text: String, color: Color, text_color: Color = Color.WHITE, font_size: int = 42) -> Button:
+static func button(text: String, color: Color, text_color: Color = Color.WHITE, font_size: int = 24) -> Button:
 	var b := Button.new()
 	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_override("font", font())
 	b.add_theme_font_size_override("font_size", font_size)
 	for key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_disabled_color"]:
 		b.add_theme_color_override(key, text_color)
-	var normal := flat(color, 40)
-	normal.content_margin_left = 36
-	normal.content_margin_right = 36
-	normal.content_margin_top = 16
-	normal.content_margin_bottom = 16
+	var normal := flat(color, 24)
+	normal.content_margin_left = 22
+	normal.content_margin_right = 22
+	normal.content_margin_top = 10
+	normal.content_margin_bottom = 10
 	b.add_theme_stylebox_override("normal", normal)
-	b.add_theme_stylebox_override("hover", flat(color.lightened(0.05), 40))
-	b.add_theme_stylebox_override("pressed", flat(color.darkened(0.1), 40))
+	b.add_theme_stylebox_override("hover", flat(color.lightened(0.05), 24))
+	b.add_theme_stylebox_override("pressed", flat(color.darkened(0.1), 24))
 	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	b.add_theme_stylebox_override("disabled", flat(color.darkened(0.2), 40))
+	b.add_theme_stylebox_override("disabled", flat(color.darkened(0.2), 24))
 	return b
 
 
-## دائرية ملوّنة قطرها diameter — عنصر «لون»
+## دائرة ملوّنة (لون) — عنصر «لون» للعرض فقط ولا يعترض اللمس
 static func circle(color: Color, diameter: float, content: String = "") -> Control:
 	var holder := Control.new()
 	holder.custom_minimum_size = Vector2(diameter, diameter)
+	holder.size = Vector2(diameter, diameter)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var p := Panel.new()
 	p.set_anchors_preset(Control.PRESET_FULL_RECT)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var border := 3 if color == Color.WHITE else 0
+	var light := color.r > 0.93 and color.g > 0.93 and color.b > 0.93
+	var border := 2 if light else 0
 	p.add_theme_stylebox_override("panel", flat(color, int(diameter / 2.0), border, Color("D9D2C7")))
 	holder.add_child(p)
 	if content != "":
 		var l := label(content, int(diameter * 0.42), Color.WHITE)
 		l.set_anchors_preset(Control.PRESET_FULL_RECT)
-		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		holder.add_child(l)
 	return holder
 
 
-## عنصر التعلّم بحجم كبير: لون الآن، وشكل/رقم/حرف لاحقاً
+## عنصر التعلّم للعرض: لون الآن، وشكل/رقم/حرف لاحقاً. كل شيء IGNORE للمس.
 static func element_view(element: Dictionary, size: float) -> Control:
 	if element.has("glyph"):
 		var box := Control.new()
 		box.custom_minimum_size = Vector2(size, size)
+		box.size = Vector2(size, size)
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var l := label(str(element["glyph"]), int(size * 0.62), Color.html(str(element["color"])))
 		l.set_anchors_preset(Control.PRESET_FULL_RECT)
 		box.add_child(l)
 		if element.has("word"):
 			var w := label(str(element["word"]), int(size * 0.2), INK_SOFT)
-			w.anchor_top = 0.82
+			w.anchor_top = 0.8
 			w.anchor_bottom = 1.12
 			w.anchor_right = 1.0
 			box.add_child(w)
 		return box
 	if element.has("kind"):
-		# الأشكال: عالم لاحق
 		return circle(Color.html(str(element["color"])), size)
 	return circle(Color.html(str(element["color"])), size)
 

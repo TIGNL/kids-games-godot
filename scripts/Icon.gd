@@ -1,0 +1,41 @@
+class_name DrawnIcon
+extends Control
+
+## أيقونات مرسومة بالكود (نجمة، قلب، قفل) — لا تعتمد على رموز إيموجي.
+
+var kind := "star"
+var color := Color.WHITE
+
+
+func _init(icon_kind: String = "star", icon_color: Color = Color.WHITE, icon_size: float = 20.0) -> void:
+	kind = icon_kind
+	color = icon_color
+	custom_minimum_size = Vector2(icon_size, icon_size)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _draw() -> void:
+	var s := minf(size.x, size.y)
+	if s <= 0.0:
+		return
+	var c := Vector2(size.x * 0.5, size.y * 0.5)
+	match kind:
+		"star":
+			var pts := PackedVector2Array()
+			for i in 10:
+				var r: float = s * 0.5 if i % 2 == 0 else s * 0.22
+				var a: float = -PI * 0.5 + i * PI / 5.0
+				pts.append(c + Vector2(cos(a), sin(a)) * r)
+			draw_colored_polygon(pts, color)
+		"heart":
+			var pts := PackedVector2Array()
+			for i in 40:
+				var t := i * TAU / 40.0
+				var x := 16.0 * pow(sin(t), 3.0)
+				var y := -(13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t))
+				pts.append(c + Vector2(x, y) * (s / 36.0))
+			draw_colored_polygon(pts, color)
+		"lock":
+			var body := Rect2(c.x - s * 0.30, c.y - s * 0.04, s * 0.60, s * 0.44)
+			draw_rect(body, color, true)
+			draw_arc(Vector2(c.x, c.y - s * 0.06), s * 0.24, PI, TAU, 18, color, s * 0.14, true)
