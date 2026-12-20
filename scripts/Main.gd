@@ -119,11 +119,7 @@ func _show_map() -> void:
 		var unlocked := i == 0 or _stars_for(_world, i) > 0
 		var stars := _stars_for(_world, i + 1)
 		var b := _map_node(el, unlocked, world_color)
-		var idx := i
-		if unlocked:
-			b.pressed.connect(func() -> void:
-				_start_level(idx)
-			)
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		map.add_child(b)
 		var row: HBoxContainer = null
 		if unlocked:
@@ -134,7 +130,7 @@ func _show_map() -> void:
 			for k in 3:
 				row.add_child(DrawnIcon.new("star", Ui.SUN if k < stars else Color("E5DED4"), 15.0))
 			map.add_child(row)
-		nodes.append({"button": b, "stars": row})
+		nodes.append({"button": b, "stars": row, "unlocked": unlocked, "index": i})
 
 	var layout := func() -> void:
 		var w := map.size.x
@@ -159,6 +155,31 @@ func _show_map() -> void:
 		path.queue_redraw()
 	map.resized.connect(layout)
 	layout.call_deferred()
+
+	# النقر يبدأ المستوى، والسحب يمرّر الخريطة حتى لو بدأ فوق عنصر
+	var press_node := [-1]
+	var moved := [0.0]
+	var node_at := func(pos: Vector2) -> int:
+		for item in nodes:
+			var nb: Button = item["button"]
+			if Rect2(nb.position, nb.size).has_point(pos):
+				return int(item["index"])
+		return -1
+	map.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventScreenTouch:
+			var t := ev as InputEventScreenTouch
+			if t.pressed:
+				press_node[0] = node_at.call(t.position)
+				moved[0] = 0.0
+			else:
+				var released_on: int = node_at.call(t.position)
+				if moved[0] < 12.0 and press_node[0] >= 0 and released_on == press_node[0]:
+					if bool(nodes[press_node[0]]["unlocked"]):
+						_start_level(press_node[0])
+				press_node[0] = -1
+		elif ev is InputEventScreenDrag:
+			moved[0] += (ev as InputEventScreenDrag).relative.length()
+	)
 
 	_set_screen(root)
 

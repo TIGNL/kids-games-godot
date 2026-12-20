@@ -9,6 +9,65 @@ const CUP_RIM := Color("FFA726")
 const FIVE := 5
 
 
+## كأس زجاجي شفاف: تعبئة متدرّجة + حافة علوية + لمعة (كما في الأصل)
+class CupView extends Control:
+	var top_color := Color(1, 1, 1, 0.18)
+	var bottom_color := Color(1, 1, 1, 0.06)
+	var border_color := Color(1, 1, 1, 0.45)
+	var strip_color := Color(1, 1, 1, 0.40)
+	var edge_width := 3.0
+	var corner_top := 56.0
+	var corner_bottom := 14.0
+
+	func _ready() -> void:
+		resized.connect(queue_redraw)
+
+	func _draw() -> void:
+		var w: float = size.x
+		var h: float = size.y
+		if w <= 6.0 or h <= 6.0:
+			return
+		var inner := Rect2(Vector2(edge_width * 0.5, edge_width * 0.5), Vector2(w - edge_width, h - edge_width))
+		var pts := _outline(inner)
+		if pts.size() < 3:
+			return
+		var cols := PackedColorArray()
+		for p in pts:
+			cols.append(top_color.lerp(bottom_color, clampf(p.y / h, 0.0, 1.0)))
+		draw_polygon(pts, cols)
+		var border := _outline(inner)
+		border.append(border[0])
+		draw_polyline(border, border_color, edge_width, true)
+		var rim_w: float = w * 0.86
+		var rim := StyleBoxFlat.new()
+		rim.bg_color = strip_color
+		rim.corner_radius_top_left = 40
+		rim.corner_radius_top_right = 40
+		draw_style_box(rim, Rect2(Vector2((w - rim_w) * 0.5, 0.0), Vector2(rim_w, 16.0)))
+		var gl := StyleBoxFlat.new()
+		gl.bg_color = Color(1, 1, 1, 0.25)
+		gl.set_corner_radius_all(5)
+		draw_style_box(gl, Rect2(Vector2(20.0, h * 0.22), Vector2(10.0, h * 0.56)))
+
+	func _outline(rect: Rect2) -> PackedVector2Array:
+		var rt: float = minf(corner_top, minf(rect.size.x, rect.size.y) * 0.5)
+		var rb: float = minf(corner_bottom, minf(rect.size.x, rect.size.y) * 0.5)
+		var pts: Array = []
+		_arc(pts, Vector2(rect.position.x + rt, rect.position.y + rt), rt, PI, PI * 1.5)
+		_arc(pts, Vector2(rect.end.x - rt, rect.position.y + rt), rt, PI * 1.5, TAU)
+		_arc(pts, Vector2(rect.end.x - rb, rect.end.y - rb), rb, 0.0, PI * 0.5)
+		_arc(pts, Vector2(rect.position.x + rb, rect.end.y - rb), rb, PI * 0.5, PI)
+		var out := PackedVector2Array()
+		for p in pts:
+			out.append(p)
+		return out
+
+	func _arc(pts: Array, center: Vector2, radius: float, from: float, to: float) -> void:
+		for i in 9:
+			var a: float = from + (to - from) * float(i) / 8.0
+			pts.append(center + Vector2(cos(a), sin(a)) * radius)
+
+
 static func make(game_id: String, world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
 	match game_id:
 		"choose":
@@ -145,7 +204,10 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 
 static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
 	Ui.say("اسحبي %s إلى الصندوق" % element["label"])
-	var world_color := Content.world_color(Content.world_of(world_id))
+	var item_color := Color.html(str(element["color"]))
+	var border_color := item_color
+	if item_color.r > 0.93 and item_color.g > 0.93 and item_color.b > 0.93:
+		border_color = Color("D9D2C7")
 	var root := _column(10)
 	root.add_child(Ui.label("اسحبي %s إلى الصندوق" % element["label"], 24))
 
@@ -155,10 +217,10 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 	board.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(board)
 
-	# صندوق الهدف: إطار بلون العالم، والعنصر يظهر بداخله بشفافية 10%
+	# صندوق الهدف: إطاره بلون العنصر المطلوب، والعنصر يظهر بداخله بشفافية 10%
 	var target := Panel.new()
 	target.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	target.add_theme_stylebox_override("panel", Ui.flat(Color.WHITE, 28, 3, world_color))
+	target.add_theme_stylebox_override("panel", Ui.flat(Color.WHITE, 28, 3, border_color))
 	board.add_child(target)
 	var target_center := CenterContainer.new()
 	target_center.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -221,10 +283,12 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 					var half: float = target.size.x * 0.62
 					var inside: bool = absf(cur.x - tgt.x) < half and absf(cur.y - tgt.y) < half
 					if inside:
+						# مغناطيس: البلاطة تنطبق تماماً على الخانة
+						tile.position = target.position + target.size * 0.5 - tile.size * 0.5
 						state["locked"] = true
 						silhouette.modulate = Color(1, 1, 1, 1)
-						var tint := Color(world_color.r, world_color.g, world_color.b, 0.2)
-						target.add_theme_stylebox_override("panel", Ui.flat(tint, 28, 3, world_color))
+						var tint := Color(item_color.r, item_color.g, item_color.b, 0.2)
+						target.add_theme_stylebox_override("panel", Ui.flat(tint, 28, 3, border_color))
 						Ui.sfx(tile, "sparkle")
 						_later(tile, 0.52, on_done)
 					else:
@@ -234,6 +298,10 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 							on_mistake.call()
 			elif ev is InputEventScreenDrag and state["dragging"] and int(state["active"]) == idx:
 				tile.position += (ev as InputEventScreenDrag).relative
+				var center := tile.position + tile.size * 0.5
+				var box_center := target.position + target.size * 0.5
+				if center.distance_to(box_center) < target.size.x * 0.62:
+					tile.position = box_center - tile.size * 0.5
 		)
 
 	var layout := func() -> void:
@@ -298,37 +366,19 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 
 	var cups: Array = []
 	var visuals: Array = []
-	var rim_alpha := Color(CUP_RIM.r, CUP_RIM.g, CUP_RIM.b, 0.45)
 	for cup_id in 3:
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
 		for key in ["normal", "hover", "pressed", "focus", "disabled"]:
 			b.add_theme_stylebox_override(key, StyleBoxEmpty.new())
-		var vis := Panel.new()
+		var vis := CupView.new()
 		vis.set_anchors_preset(Control.PRESET_FULL_RECT)
 		vis.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		vis.add_theme_stylebox_override("panel", _cup_style(0.15, 3, rim_alpha))
+		vis.top_color = Color(CUP_COLOR.r, CUP_COLOR.g, CUP_COLOR.b, 0.18)
+		vis.bottom_color = Color(CUP_COLOR.r, CUP_COLOR.g, CUP_COLOR.b, 0.06)
+		vis.border_color = Color(CUP_RIM.r, CUP_RIM.g, CUP_RIM.b, 0.45)
+		vis.strip_color = Color(CUP_RIM.r, CUP_RIM.g, CUP_RIM.b, 0.40)
 		b.add_child(vis)
-		var rim := Panel.new()
-		rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		rim.anchor_left = 0.07
-		rim.anchor_right = 0.93
-		rim.anchor_top = 0.0
-		rim.anchor_bottom = 0.0
-		rim.offset_top = 0.0
-		rim.offset_bottom = 16.0
-		var rim_sb := StyleBoxFlat.new()
-		rim_sb.bg_color = Color(CUP_RIM.r, CUP_RIM.g, CUP_RIM.b, 0.40)
-		rim_sb.corner_radius_top_left = 40
-		rim_sb.corner_radius_top_right = 40
-		rim.add_theme_stylebox_override("panel", rim_sb)
-		b.add_child(rim)
-		var glint := Panel.new()
-		glint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		glint.position = Vector2(20, 33)
-		glint.size = Vector2(10, 84)
-		glint.add_theme_stylebox_override("panel", Ui.flat(Color(1, 1, 1, 0.25), 5))
-		b.add_child(glint)
 		arena.add_child(b)
 		cups.append(b)
 		visuals.append(vis)
@@ -382,18 +432,6 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 	return root
 
 
-static func _cup_style(alpha: float, border: int, border_color: Color) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(CUP_COLOR.r, CUP_COLOR.g, CUP_COLOR.b, alpha)
-	sb.border_color = border_color
-	sb.set_border_width_all(border)
-	sb.corner_radius_top_left = 56
-	sb.corner_radius_top_right = 56
-	sb.corner_radius_bottom_left = 14
-	sb.corner_radius_bottom_right = 14
-	return sb
-
-
 static func _shell_run(st: Dictionary, layout: Callable) -> void:
 	var arena: Control = st["arena"]
 	if not arena.is_inside_tree():
@@ -445,8 +483,10 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 		)
 		return
 	prompt.text = "هل هو هنا؟"
-	var vis: Panel = st["visuals"][cup_id]
-	vis.add_theme_stylebox_override("panel", _cup_style(0.15, 4, Color("66BB6A")))
+	var vis: CupView = st["visuals"][cup_id]
+	vis.border_color = Color("66BB6A")
+	vis.edge_width = 4.0
+	vis.queue_redraw()
 	b.position.y -= 78.0
 	b.rotation = deg_to_rad(-13.0)
 	Ui.sfx(b, "sparkle")
@@ -476,10 +516,6 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(box)
-
-	var hint := Ui.label("ممتاز! استمرّي", 18, Ui.INK_SOFT)
-	hint.visible = false
-	root.add_child(hint)
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(element["id"]) * 71 + 21
@@ -574,7 +610,6 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			Ui.sfx(b, "pop")
 			counter.text = "%d / 5" % popped[0]
 			counter.add_theme_color_override("font_color", Color("4CAF50") if popped[0] >= 5 else world_color)
-			hint.visible = popped[0] > 0 and popped[0] < 5
 			if popped[0] >= 5:
 				_later(b, 0.4, on_done)
 		)
@@ -734,6 +769,7 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 	var rows_box := VBoxContainer.new()
 	rows_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	rows_box.add_theme_constant_override("separation", 10)
+	rows_box.custom_minimum_size = Vector2(330, 0)
 	rows_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	rows_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(rows_box)
@@ -744,7 +780,8 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 
 	for row_start in range(0, count_n, 5):
 		var row := HBoxContainer.new()
-		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		# 6 عناصر فأكثر: الصف الثاني يبدأ من اليسار مثل بداية الصف الأول
+		row.alignment = BoxContainer.ALIGNMENT_BEGIN if count_n > 5 else BoxContainer.ALIGNMENT_CENTER
 		row.add_theme_constant_override("separation", 10)
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		rows_box.add_child(row)
