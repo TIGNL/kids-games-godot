@@ -1,0 +1,33 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    container:
+      image: abarichello/godot-ci:4.3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup export templates
+        run: |
+          mkdir -vp ~/.local/share/godot/export_templates
+          if [ "$HOME" != "/root" ] && [ -d /root/.local/share/godot/export_templates ]; then
+            cp -rn /root/.local/share/godot/export_templates/. ~/.local/share/godot/export_templates/
+          fi
+
+      - name: Export APK
+        run: |
+          mkdir -vp build
+          godot --headless --verbose --export-release "Android" build/kids-godot.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kids-godot-apk
+          path: build/kids-godot.apk
