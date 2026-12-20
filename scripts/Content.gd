@@ -1,0 +1,135 @@
+class_name Content
+extends RefCounted
+
+## كل محتوى التعلّم منقول من التطبيق الحالي (Compose) إلى Godot.
+
+const WORLDS := [
+	{"id": 1, "title": "الألوان", "subtitle": "تعلّمي الألوان", "emoji": "🎨", "color": "F06A5E"},
+	{"id": 2, "title": "الأشكال", "subtitle": "اكتشفي الأشكال", "emoji": "🔺", "color": "5B9BD5"},
+	{"id": 3, "title": "الأرقام", "subtitle": "عدّي معي", "emoji": "123", "color": "66BB6A"},
+	{"id": 4, "title": "الحروف", "subtitle": "حروفي العربية", "emoji": "أ", "color": "B07CC6"},
+]
+
+const NUMBER_NAMES := [
+	"واحد", "اثنان", "ثلاثة", "أربعة", "خمسة",
+	"ستة", "سبعة", "ثمانية", "تسعة", "عشرة",
+]
+const NUMBER_GLYPHS := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+const NUMBER_COLORS := [
+	"EF5350", "42A5F5", "66BB6A", "FFA726", "FDD835",
+	"26C6DA", "EC407A", "AB47BC", "7E57C2", "8D6E63",
+]
+
+const LETTER_ALPHABET := [
+	"أ", "ب", "ت", "ث", "ج", "ح", "خ", "د", "ذ", "ر", "ز", "س", "ش",
+	"ص", "ض", "ط", "ظ", "ع", "غ", "ف", "ق", "ك", "ل", "م", "ن", "ه", "و", "ي",
+]
+const LETTER_WORDS := [
+	"أسد", "بطة", "تفاحة", "ثعلب", "جمل", "حصان", "خروف", "دب", "ذئب", "رمان",
+	"زهرة", "سمكة", "شمس", "صقر", "ضفدع", "طائرة", "ظرف", "عصفور", "غزال", "فيل",
+	"قمر", "كتاب", "ليمون", "موز", "نحلة", "هدهد", "وردة", "يد",
+]
+const LETTER_COLORS := [
+	"EF5350", "42A5F5", "66BB6A", "FFA726", "FDD835",
+	"26C6DA", "EC407A", "AB47BC", "7E57C2", "8D6E63",
+]
+
+## أسماء الأشكال — تُرسم في ShapeDraw.gd
+const SHAPES := [
+	{"id": 1, "label": "الدائرة", "kind": "circle", "color": "EF5350"},
+	{"id": 2, "label": "المربع", "kind": "square", "color": "42A5F5"},
+	{"id": 3, "label": "المستطيل", "kind": "rectangle", "color": "66BB6A"},
+	{"id": 4, "label": "المثلث", "kind": "triangle", "color": "FFA726"},
+	{"id": 5, "label": "النجمة", "kind": "star", "color": "FDD835"},
+	{"id": 6, "label": "القلب", "kind": "heart", "color": "EC407A"},
+	{"id": 7, "label": "البيضاوي", "kind": "oval", "color": "26C6DA"},
+	{"id": 8, "label": "المعين", "kind": "diamond", "color": "AB47BC"},
+	{"id": 9, "label": "الهلال", "kind": "crescent", "color": "7E57C2"},
+	{"id": 10, "label": "السداسي", "kind": "hexagon", "color": "8D6E63"},
+]
+
+const COLOR_ELEMENTS := [
+	{"id": 1, "label": "الأحمر", "color": "F44336"},
+	{"id": 2, "label": "الأزرق", "color": "42A5F5"},
+	{"id": 3, "label": "الأصفر", "color": "FDD835"},
+	{"id": 4, "label": "الأخضر", "color": "66BB6A"},
+	{"id": 5, "label": "البرتقالي", "color": "FFA726"},
+	{"id": 6, "label": "البنفسجي", "color": "AB47BC"},
+	{"id": 7, "label": "الوردي", "color": "EC407A"},
+	{"id": 8, "label": "البني", "color": "8D6E63"},
+	{"id": 9, "label": "الأبيض", "color": "FFFFFF"},
+	{"id": 10, "label": "الأسود", "color": "212121"},
+]
+
+
+static func world_of(world_id: int) -> Dictionary:
+	var i := clampi(world_id, 1, WORLDS.size()) - 1
+	return WORLDS[i]
+
+
+static func world_color(world: Dictionary) -> Color:
+	return Color.html(world["color"])
+
+
+static func elements_for(world_id: int) -> Array:
+	match world_id:
+		1:
+			return COLOR_ELEMENTS.duplicate(true)
+		2:
+			return SHAPES.duplicate(true)
+		3:
+			var out := []
+			for i in 10:
+				out.append({
+					"id": i + 1,
+					"label": NUMBER_NAMES[i],
+					"glyph": NUMBER_GLYPHS[i],
+					"color": NUMBER_COLORS[i],
+				})
+			return out
+		_:
+			var out := []
+			for i in LETTER_ALPHABET.size():
+				out.append({
+					"id": i + 1,
+					"label": LETTER_ALPHABET[i],
+					"glyph": LETTER_ALPHABET[i],
+					"word": LETTER_WORDS[i],
+					"color": LETTER_COLORS[i % LETTER_COLORS.size()],
+				})
+			return out
+
+
+## عناصر مشتّتة (غير العنصر الصحيح) بترتيب ثابت لكل (عالم، عنصر، عدّاد)
+static func distractors(world_id: int, element_id: int, count: int, seed_value: int) -> Array:
+	var pool := []
+	for e in elements_for(world_id):
+		if e["id"] != element_id:
+			pool.append(e)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	for i in range(pool.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp = pool[i]
+		pool[i] = pool[j]
+		pool[j] = tmp
+	return pool.slice(0, count)
+
+
+## خيارات اللعبة: العنصر الصحيح + مشتتات، مخلوطة بترتيب ثابت
+static func options(world_id: int, element: Dictionary, count: int, seed_value: int) -> Array:
+	var out := distractors(world_id, element["id"], count - 1, seed_value)
+	out.append(element)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value * 7 + 3
+	for i in range(out.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp = out[i]
+		out[i] = out[j]
+		out[j] = tmp
+	return out
+
+
+## اسم العنصر للكلام: «الأحمر»، «الدائرة»، «ثلاثة»، «أ»
+static func say_label(element: Dictionary) -> String:
+	return element["label"]
