@@ -234,6 +234,8 @@ class ConfettiView extends Control:
 
 static func make(game_id: String, world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	match game_id:
+		"scene":
+			return scene(world_id, element, on_done, on_mistake, fx)
 		"choose":
 			return choose(world_id, element, on_done, on_mistake)
 		"drag":
@@ -1208,4 +1210,225 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 			)
 			options_row.add_child(ob)
 	show_options_box.append(show_options)
+	return root
+
+
+# ============ المشهد التفاعلي — المسّي الأشياء واكتشفي الألوانها ============
+# مشهد مرسوم فيه أشياء ملوّنة بوجوه: كل شيء يُلمس فينطق اسم لونه ويرتدّ نابضاً.
+
+class SceneBackdrop extends Control:
+	func _ready() -> void:
+		resized.connect(queue_redraw)
+
+	func _draw() -> void:
+		var w: float = size.x
+		var h: float = size.y
+		if w < 8.0 or h < 8.0:
+			return
+		var ground_y: float = h * 0.70
+		# السماء ثم الأرض
+		draw_rect(Rect2(0, 0, w, ground_y), Color("D9EEFB"), true)
+		draw_rect(Rect2(0, ground_y, w, h - ground_y), Color("C7E9B8"), true)
+		draw_rect(Rect2(0, ground_y, w, 3.0), Color("A9D69A"), true)
+		# الشمس
+		draw_circle(Vector2(w - 42.0, 40.0), 24.0, Color("FFD86B"))
+		# غيوم
+		for i in 2:
+			var cx: float = 56.0 + float(i) * (w * 0.40)
+			var cy: float = 40.0 + float(i) * 16.0
+			draw_circle(Vector2(cx, cy), 15.0, Color.WHITE)
+			draw_circle(Vector2(cx + 15.0, cy + 5.0), 12.0, Color.WHITE)
+			draw_circle(Vector2(cx - 15.0, cy + 6.0), 11.0, Color.WHITE)
+		# شجرة
+		var tx: float = 42.0
+		draw_rect(Rect2(tx - 5.0, ground_y - 44.0, 10.0, 44.0), Color("B08968"), true)
+		draw_circle(Vector2(tx, ground_y - 58.0), 26.0, Color("8FCB81"))
+		# زهور على العشب
+		for i in 5:
+			var fxx: float = 92.0 + float(i) * 66.0
+			var fyy: float = ground_y + 20.0 + float(i % 2) * 16.0
+			if fxx > w - 12.0:
+				continue
+			draw_circle(Vector2(fxx, fyy), 5.0, Color("FF9EB0"))
+
+
+class SceneProp extends Control:
+	var tint := Color.WHITE
+	var glyph := ""
+	var kind := ""
+
+	func _ready() -> void:
+		resized.connect(queue_redraw)
+
+	func _draw() -> void:
+		var s: float = minf(size.x, size.y)
+		if s < 12.0:
+			return
+		var r: float = s * 0.44
+		var c := size * 0.5
+		var ink := Color("3E3A34") if tint.get_luminance() > 0.42 else Color.WHITE
+		# ظل أرضي ثم الجسم
+		draw_circle(Vector2(c.x, size.y - 4.0), r * 0.78, Color(0, 0, 0, 0.10))
+		if kind != "":
+			var pts := Games.ConfettiView._shape_points(kind, r)
+			var ring := PackedVector2Array()
+			for p in pts:
+				ring.append(p)
+			ring.append(pts[0])
+			draw_set_transform(c, 0.0, Vector2.ONE)
+			draw_colored_polygon(pts, tint)
+			draw_polyline(ring, tint.lerp(Color("3E3A34"), 0.35), 3.0, true)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		else:
+			draw_circle(c, r, tint)
+			draw_arc(c, r, 0.0, TAU, 34, tint.lerp(Color("3E3A34"), 0.35), 3.0, true)
+		# لمعة
+		draw_circle(c + Vector2(-r * 0.34, -r * 0.36), r * 0.20, Color(1, 1, 1, 0.5))
+		if glyph != "":
+			var fs := int(r * 1.15)
+			var f := Ui.font()
+			var tw := f.get_string_size(glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+			draw_string(f, Vector2(c.x - tw.x * 0.5, c.y + fs * 0.34), glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, ink)
+			return
+		# وجه: عينان وابتسامة
+		var eye_y: float = c.y - r * 0.08
+		var eye_r: float = r * 0.13
+		draw_circle(c + Vector2(-r * 0.33, eye_y), eye_r, ink)
+		draw_circle(c + Vector2(r * 0.33, eye_y), eye_r, ink)
+		draw_arc(c + Vector2(0.0, r * 0.16), r * 0.36, 0.38, PI - 0.38, 14, ink, 3.0, true)
+
+
+## فقاعة كلمة صغيرة فوق الشيء المُلمس — تكبر نابضة ثم تتلاشى
+static func _word_bubble(parent: Control, at: Vector2, text: String, col: Color, holder: Array) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var old = holder[0]
+	if old != null and is_instance_valid(old):
+		(old as Control).queue_free()
+	var fs := 20
+	var tw := Ui.font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	var w := tw.x + 30.0
+	var h := 42.0
+	var panel := Panel.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", Ui.flat(Color.WHITE, 16, 2, col))
+	panel.size = Vector2(w, h)
+	var l := Ui.label(text, fs, Ui.INK)
+	l.position = Vector2.ZERO
+	l.size = Vector2(w, h)
+	panel.add_child(l)
+	parent.add_child(panel)
+	var local_x: float = at.x - parent.global_position.x
+	var local_y: float = at.y - parent.global_position.y
+	var px: float = clampf(local_x - w * 0.5, 4.0, maxf(4.0, parent.size.x - w - 4.0))
+	var py: float = local_y - h - 32.0
+	if py < 4.0:
+		py = local_y + 36.0
+	panel.position = Vector2(px, py)
+	panel.pivot_offset = Vector2(w * 0.5, h * 0.5)
+	panel.scale = Vector2(0.3, 0.3)
+	var grow := panel.create_tween()
+	grow.tween_property(panel, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_later(panel, 1.15, func() -> void:
+		if not is_instance_valid(panel):
+			return
+		var fade := panel.create_tween()
+		fade.tween_property(panel, "modulate:a", 0.0, 0.3)
+		fade.tween_callback(panel.queue_free)
+	)
+	holder[0] = panel
+
+
+static func scene(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
+	Ui.say("المسّي الأشياء واكتشفي الألوانها")
+	var root := _column(8)
+	root.add_child(Ui.label("المسّي الأشياء واكتشفي الألوانها", 22))
+	var counter := Ui.label("0 / 5", 24, Content.world_color(Content.world_of(world_id)))
+	root.add_child(counter)
+
+	var stage := Control.new()
+	stage.custom_minimum_size = Vector2(0, 300)
+	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(stage)
+
+	var backdrop := SceneBackdrop.new()
+	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stage.add_child(backdrop)
+
+	var picks: Array = Content.options(world_id, element, 5, int(element["id"]) * 41 + 7)
+	var props: Array = []
+	var visuals: Array = []
+	for i in picks.size():
+		var el: Dictionary = picks[i]
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		for key in ["normal", "hover", "pressed", "focus"]:
+			b.add_theme_stylebox_override(key, StyleBoxEmpty.new())
+		var v := SceneProp.new()
+		v.tint = Color.html(str(el["color"]))
+		v.glyph = str(el.get("glyph", ""))
+		v.kind = str(el.get("kind", ""))
+		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(v)
+		stage.add_child(b)
+		props.append(b)
+		visuals.append(v)
+
+	var layout := func() -> void:
+		var w := stage.size.x
+		var h := stage.size.y
+		if w <= 8.0 or h <= 8.0:
+			return
+		var s: float = clampf(w * 0.20, 58.0, 86.0)
+		var ground_y: float = h * 0.70
+		for i in props.size():
+			var b: Button = props[i]
+			var v: SceneProp = visuals[i]
+			b.size = Vector2(s, s)
+			v.size = Vector2(s, s)
+			v.pivot_offset = Vector2(s * 0.5, s * 0.5)
+			var t: float = 0.0 if props.size() == 1 else float(i) / float(props.size() - 1)
+			var cx: float = lerp(s * 0.5 + 8.0, w - s * 0.5 - 8.0, t)
+			var cy: float = ground_y - s * 0.42 + float(i % 2) * 7.0
+			b.position = Vector2(cx - s * 0.5, cy - s * 0.5)
+			v.position = Vector2.ZERO
+	stage.resized.connect(layout)
+	layout.call_deferred()
+
+	# تمايل هادئ لكل شيء — إحساس بالحياة بلا حِمل
+	for i in visuals.size():
+		var v: SceneProp = visuals[i]
+		var dur := 1.3 + float(i % 2) * 0.3
+		var bob := v.create_tween()
+		bob.set_loops()
+		bob.tween_property(v, "position:y", -6.0 - float(i % 3) * 2.0, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		bob.tween_property(v, "position:y", 0.0, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+	var found: Array = []
+	var last_bubble := [null]
+	for i in props.size():
+		var idx: int = i
+		var b: Button = props[i]
+		var v: SceneProp = visuals[i]
+		var el: Dictionary = picks[i]
+		b.pressed.connect(func() -> void:
+			Ui.say(Content.say_label(el))
+			Ui.sfx(b, "pop")
+			# ارتداد نابض: يتمدّد ثم يستقرّ بثبات
+			var pop := v.create_tween()
+			pop.tween_property(v, "scale", Vector2(1.24, 1.24), 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			pop.tween_property(v, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+			_word_bubble(stage, b.get_global_rect().get_center(), Content.say_label(el), Color.html(str(el["color"])), last_bubble)
+			if not (idx in found):
+				found.append(idx)
+				counter.text = "%d / %d" % [found.size(), props.size()]
+				_burst(fx, b.get_global_rect().get_center(), el)
+				if found.size() >= props.size():
+					Ui.say("أحسنتِ!")
+					Ui.sfx(stage, "sparkle")
+					_later(stage, 0.8, on_done)
+		)
 	return root
