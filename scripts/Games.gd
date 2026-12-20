@@ -36,7 +36,16 @@ static func _column(sep: int = 14) -> VBoxContainer:
 
 
 static func _later(node: Node, secs: float, cb: Callable) -> void:
-	if node == null or not node.is_inside_tree():
+	if node == null or not is_instance_valid(node):
+		return
+	if not node.is_inside_tree():
+		node.tree_entered.connect(func() -> void: _start_timer(node, secs, cb), CONNECT_ONE_SHOT)
+		return
+	_start_timer(node, secs, cb)
+
+
+static func _start_timer(node: Node, secs: float, cb: Callable) -> void:
+	if not is_instance_valid(node) or not node.is_inside_tree():
 		cb.call()
 		return
 	var t := Timer.new()
