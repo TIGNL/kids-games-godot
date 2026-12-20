@@ -25,7 +25,7 @@ static func make(game_id: String, world_id: int, element: Dictionary, on_done: C
 	return Control.new()
 
 
-/* ============ مساعدات ============ */
+# ============ مساعدات ============
 
 static func _column(sep: int = 30) -> VBoxContainer:
 	var root := VBoxContainer.new()
@@ -42,8 +42,8 @@ static func _later(node: Node, secs: float, cb: Callable) -> void:
 	t.one_shot = true
 	t.wait_time = secs
 	node.add_child(t)
-	t.timeout.connect(cb)
 	t.timeout.connect(t.queue_free)
+	t.timeout.connect(cb)
 	t.start()
 
 
@@ -90,7 +90,7 @@ static func _mark_wrong_flash(b: Button) -> void:
 	)
 
 
-/* ============ 1) اختر الصحيح ============ */
+# ============ 1) اختر الصحيح ============
 
 static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
 	var root := _column(36)
@@ -119,7 +119,7 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 	return root
 
 
-/* ============ 2) وضعها في مكانها (سحب) ============ */
+# ============ 2) وضعها في مكانها (سحب) ============
 
 static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
 	var root := _column(18)
@@ -156,34 +156,35 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 	tile.add_child(view)
 	arena.add_child(tile)
 
-	var home := Vector2(100, 24)
-	var dragging := false
+	var home := [Vector2(100, 24)]
+	var dragging := [false]
 	arena.resized.connect(func() -> void:
-		if not dragging:
-			home = Vector2(arena.size.x * 0.5 - 90.0, 24.0)
-			tile.position = home
+		if not dragging[0]:
+			home[0] = Vector2(arena.size.x * 0.5 - 90.0, 24.0)
+			tile.position = home[0]
 	)
 	tile.gui_input.connect(func(ev: InputEvent) -> void:
 		if ev is InputEventScreenTouch:
 			if ev.pressed:
-				dragging = true
+				dragging[0] = true
 				tile.move_to_front()
 			else:
-				dragging = false
+				dragging[0] = false
 				if drop.get_global_rect().has_point(tile.get_global_rect().get_center()):
 					Ui.sfx(tile, "success")
 					Ui.say("أحسنت")
 					tile.visible = false
 					_later(tile, 0.5, on_done)
 				else:
-					tile.position = home
-		elif ev is InputEventScreenDrag and dragging:
-			tile.position += ev.relative
+					tile.position = home[0]
+		elif ev is InputEventScreenDrag and dragging[0]:
+			var dev := ev as InputEventScreenDrag
+			tile.position += dev.relative
 	)
 	return root
 
 
-/* ============ 3) أين اختفى؟ ============ */
+# ============ 3) أين اختفى؟ ============
 
 static func complete(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
 	var root := _column(40)
@@ -220,7 +221,7 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 	return root
 
 
-/* ============ 4+5) البالونات / فقاعات الصابون ============ */
+# ============ 4+5) البالونات / فقاعات الصابون ============
 
 static func tap_all(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, style: String) -> Control:
 	var root := _column(26)
@@ -298,7 +299,7 @@ static func _float_item(element: Dictionary, style: String) -> Control:
 	return holder
 
 
-/* ============ 6) ذاكرة البطاقات ============ */
+# ============ 6) ذاكرة البطاقات ============
 
 static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
 	var root := _column(30)
@@ -382,7 +383,7 @@ static func _set_face(center: CenterContainer, element) -> void:
 		center.add_child(Ui.element_view(element, 150))
 
 
-/* ============ 7) عدّ واختر العدد ============ */
+# ============ 7) عدّ واختر العدد ============
 
 static func count(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
 	var root := _column(38)

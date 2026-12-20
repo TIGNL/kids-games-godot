@@ -21,6 +21,19 @@ jobs:
             cp -rn /root/.local/share/godot/export_templates/. ~/.local/share/godot/export_templates/
           fi
 
+      - name: Configure Godot editor settings
+        run: |
+          mkdir -vp ~/.config/godot
+          SETTINGS=$(ls ~/.config/godot/editor_settings-*.tres 2>/dev/null | head -1)
+          if [ -z "$SETTINGS" ]; then
+            SETTINGS=~/.config/godot/editor_settings-4.tres
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\n' > "$SETTINGS"
+          fi
+          JAVA_DIR="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          echo "Java SDK: $JAVA_DIR"
+          grep -q 'export/android/java_sdk_path' "$SETTINGS" || echo "export/android/java_sdk_path = \"$JAVA_DIR\"" >> "$SETTINGS"
+          cat "$SETTINGS" | grep -E "android|java" || true
+
       - name: Export APK
         run: |
           mkdir -vp build
