@@ -239,15 +239,15 @@ static func make(game_id: String, world_id: int, element: Dictionary, on_done: C
 		"drag":
 			return drag(world_id, element, on_done, on_mistake, fx)
 		"complete":
-			return complete(world_id, element, on_done, on_mistake)
+			return complete(world_id, element, on_done, on_mistake, fx)
 		"balloons":
-			return _floating_game(world_id, element, on_done, on_mistake, "balloon")
+			return _floating_game(world_id, element, on_done, on_mistake, "balloon", fx)
 		"bubbles":
-			return _floating_game(world_id, element, on_done, on_mistake, "bubble")
+			return _floating_game(world_id, element, on_done, on_mistake, "bubble", fx)
 		"memory":
-			return memory(world_id, element, on_done, on_mistake)
+			return memory(world_id, element, on_done, on_mistake, fx)
 		"count":
-			return count(world_id, element, on_done, on_mistake)
+			return count(world_id, element, on_done, on_mistake, fx)
 	return Control.new()
 
 
@@ -331,9 +331,19 @@ static func _mark_wrong_flash(b: Button) -> void:
 	)
 
 
+## قصاصات الاحتفال عند الإجابة الصحيحة — من نقطة ضغط اللاعب على الشاشة
+static func _burst(fx: Control, global_pos: Vector2, element: Dictionary) -> void:
+	if fx == null or not is_instance_valid(fx):
+		return
+	var cv := ConfettiView.new()
+	fx.add_child(cv)
+	cv.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cv.burst(global_pos - fx.global_position, element)
+
+
 # ============ 1) اختر الصحيح — 4 خيارات (2×2) ============
 
-static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
+static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	Ui.say("اضغطي على %s" % element["label"])
 	var root := _column(16)
 	root.add_child(Ui.label("أين %s؟" % element["label"], 24))
@@ -347,6 +357,17 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 	for o in Content.options(world_id, element, 4, int(element["id"]) * 17 + 9):
 		var opt: Dictionary = o
 		var b := _tile(opt, 124)
+		# نقطة اللمس الفعلية على الشاشة — منها تنطلق القصاصات
+		var press_at := [Vector2(-1.0, -1.0)]
+		b.gui_input.connect(func(ev: InputEvent) -> void:
+			var touch := ev as InputEventScreenTouch
+			if touch != null and touch.pressed:
+				press_at[0] = b.get_global_transform() * touch.position
+				return
+			var mouse := ev as InputEventMouseButton
+			if mouse != null and mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT:
+				press_at[0] = b.get_global_transform() * mouse.position
+		)
 		b.pressed.connect(func() -> void:
 			if answered[0]:
 				return
@@ -355,6 +376,10 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 				answered[0] = true
 				_mark_correct(b)
 				Ui.sfx(b, "sparkle")
+				var hit: Vector2 = press_at[0]
+				if hit.x < 0.0 or hit.y < 0.0:
+					hit = b.get_global_rect().get_center()
+				_burst(fx, hit, element)
 				_later(b, 0.8, on_done)
 			else:
 				on_mistake.call()
@@ -455,11 +480,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 						var tint := Color(item_color.r, item_color.g, item_color.b, 0.2)
 						target.add_theme_stylebox_override("panel", Ui.flat(tint, 28, 3, border_color))
 						Ui.sfx(tile, "sparkle")
-						if fx != null and is_instance_valid(fx):
-							var cv := ConfettiView.new()
-							fx.add_child(cv)
-							cv.set_anchors_preset(Control.PRESET_FULL_RECT)
-							cv.burst(target.get_global_rect().get_center() - fx.global_position, element)
+						_burst(fx, target.get_global_rect().get_center(), element)
 						_later(tile, 0.52, on_done)
 					else:
 						var moved: float = tile.position.distance_to(home[idx])
@@ -507,7 +528,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 
 # ============ 3) أين اختفى؟ — الغميضة بالكؤوس الشفافة ============
 
-static func complete(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
+static func complete(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	Ui.say("أين %s؟ انظري جيداً" % element["label"])
 	var root := _column(6)
 	var prompt := Ui.label("انظري أين %s؟" % element["label"], 24)
@@ -576,6 +597,7 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 		"cups": cups,
 		"visuals": visuals,
 		"element_holder": element_holder,
+		"fx": fx,
 	}
 
 	for cup_id in 3:
@@ -667,13 +689,15 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 	b.position.y -= 78.0
 	b.rotation = deg_to_rad(-13.0)
 	Ui.sfx(b, "sparkle")
+	var fxv: Control = st.get("fx", null)
+	_burst(fxv, b.get_global_rect().get_center(), element)
 	Ui.say("أحسنتِ! %s" % element["label"])
 	_later(b, 0.7, on_done)
 
 
 # ============ 4+5) البالونات وفقاعات الصابون ============
 
-static func _floating_game(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, style: String) -> Control:
+static func _floating_game(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, style: String, fx: Control = null) -> Control:
 	var is_balloon := style == "balloon"
 	if is_balloon:
 		Ui.say("انقري كل البالونات واحدة واحدة")
@@ -788,6 +812,7 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			counter.text = "%d / 5" % popped[0]
 			counter.add_theme_color_override("font_color", Color("4CAF50") if popped[0] >= 5 else world_color)
 			if popped[0] >= 5:
+				_burst(fx, b.get_global_rect().get_center(), element)
 				_later(b, 0.4, on_done)
 		)
 		entries.append({"button": b, "xf": xf, "phase": phase})
@@ -817,7 +842,7 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 
 # ============ 6) ذاكرة البطاقات (معاينة سريعة) ============
 
-static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
+static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	Ui.say("انظري جيداً ثم ابحثي عن الزوج")
 	var root := _column(16)
 	var prompt := Ui.label("احفظي البطاقات", 24)
@@ -910,6 +935,8 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 						render.call(c)
 						busy[0] = false
 						if int(cards[a]["id"]) == int(element["id"]):
+							var mid: Vector2 = (bgs[a].get_global_rect().get_center() + bgs[c].get_global_rect().get_center()) * 0.5
+							_burst(fx, mid, element)
 							on_done.call()
 					else:
 						flipped[a] = false
@@ -936,7 +963,7 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 
 # ============ 7) عدّ واختر العدد ============
 
-static func count(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
+static func count(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	Ui.say("عُدي واحدة واحدة")
 	var count_n: int = int(element["id"]) if world_id == 3 else ((int(element["id"]) * 7) % 9) + 2
 	var root := _column(12)
@@ -1072,6 +1099,17 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 			ob.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 			_center_in(ob, Ui.label(str(val), 46, Ui.INK_SOFT))
 			var opt_answered := [false]
+			# نقطة اللمس الفعلية على الشاشة — منها تنطلق القصاصات
+			var press_at := [Vector2(-1.0, -1.0)]
+			ob.gui_input.connect(func(ev: InputEvent) -> void:
+				var touch := ev as InputEventScreenTouch
+				if touch != null and touch.pressed:
+					press_at[0] = ob.get_global_transform() * touch.position
+					return
+				var mouse := ev as InputEventMouseButton
+				if mouse != null and mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT:
+					press_at[0] = ob.get_global_transform() * mouse.position
+			)
 			ob.pressed.connect(func() -> void:
 				if opt_answered[0]:
 					return
@@ -1079,6 +1117,10 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 				if val == count_n:
 					opt_answered[0] = true
 					Ui.sfx(ob, "sparkle")
+					var hit: Vector2 = press_at[0]
+					if hit.x < 0.0 or hit.y < 0.0:
+						hit = ob.get_global_rect().get_center()
+					_burst(fx, hit, element)
 					_later(ob, 0.35, on_done)
 				else:
 					on_mistake.call()
