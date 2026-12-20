@@ -42,6 +42,7 @@ var _game_area: Control = null
 var _title_label: Label = null
 var _segments: HBoxContainer = null
 var _hearts: HBoxContainer = null
+var _fx: Control = null
 
 
 func _ready() -> void:
@@ -281,6 +282,12 @@ func _build_level_screen() -> void:
 	_game_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	col.add_child(_game_area)
 
+	# طبقة المؤثرات فوق كل شيء (قصاصات الاحتفال) ولا تعترض اللمس
+	_fx = Control.new()
+	_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_fx)
+	_fx.set_anchors_preset(Control.PRESET_FULL_RECT)
+
 	_refresh_top()
 	_set_screen(root)
 
@@ -321,7 +328,9 @@ func _build_game() -> void:
 		return
 	var game_id: String = GAME_SEQUENCE[_game_index]
 	_title_label.text = GAME_TITLES[game_id]
-	var game := Games.make(game_id, _world, _element, _on_game_done, _on_mistake)
+	if _fx != null and not is_instance_valid(_fx):
+		_fx = null
+	var game := Games.make(game_id, _world, _element, _on_game_done, _on_mistake, _fx)
 	game.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_game_area.add_child(game)
 	_refresh_top()

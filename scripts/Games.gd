@@ -68,12 +68,171 @@ class CupView extends Control:
 			pts.append(center + Vector2(cos(a), sin(a)) * radius)
 
 
-static func make(game_id: String, world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
+## قصاصات الاحتفال: ألوانها مشتقة من لون العنصر، وقطعاها من شكله أو رمزه.
+class ConfettiView extends Control:
+	const GRAVITY := 820.0
+	const LIFE := 1.6
+
+	var pieces: Array = []
+	var _t := 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+
+	## الانطلاق من نقطة معيّنة حسب بيانات العنصر
+	func burst(origin: Vector2, element: Dictionary) -> void:
+		var base := Color.html(str(element.get("color", "FFFFFF")))
+		var glyph := str(element.get("glyph", ""))
+		var shape := str(element.get("kind", ""))
+		var palette := _palette(base)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = int(element.get("id", 1)) * 977 + 41
+		for i in 62:
+			var col: Color = palette[rng.randi_range(0, palette.size() - 1)]
+			var kind := "strip"
+			if glyph != "" and rng.randf() < 0.30:
+				kind = "glyph"
+			elif shape != "" and rng.randf() < 0.34:
+				kind = "shape"
+			elif rng.randf() < 0.22:
+				kind = "dot"
+			var a := deg_to_rad(rng.randf_range(-158.0, -22.0))
+			var piece := {
+				"pos": origin + Vector2(rng.randf_range(-18.0, 18.0), rng.randf_range(-10.0, 10.0)),
+				"vel": Vector2(cos(a), sin(a)) * rng.randf_range(220.0, 480.0),
+				"rot": rng.randf_range(0.0, TAU),
+				"spin": rng.randf_range(-9.0, 9.0),
+				"col": col,
+				"kind": kind,
+				"shape": shape,
+				"text": glyph,
+				"fs": rng.randi_range(15, 24),
+				"w": rng.randf_range(7.0, 13.0),
+				"h": rng.randf_range(11.0, 20.0),
+				"r": rng.randf_range(4.0, 8.0),
+				"alpha": 1.0,
+				"delay": rng.randf_range(0.0, 0.12),
+			}
+			pieces.append(piece)
+		set_process(true)
+		queue_redraw()
+
+	## ألوان مشتقّة من لون العنصر: درجاته + لمسة فاتحة
+	static func _palette(base: Color) -> Array:
+		if base.r > 0.92 and base.g > 0.92 and base.b > 0.92:
+			return [Color("D9D2C7"), Color("EFEBE4"), Color("FFFFFF"), Color("C8BFB1")]
+		if base.r < 0.16 and base.g < 0.16 and base.b < 0.16:
+			return [Color("212121"), Color("4A4A4A"), Color("6B6B6B"), Color("373737")]
+		var out: Array = [base, base.lightened(0.3), base.darkened(0.25)]
+		if base.get_luminance() < 0.72:
+			out.append(Color.WHITE)
+		return out
+
+	func _process(delta: float) -> void:
+		_t += delta
+		var fade := clampf((LIFE - _t) / 0.5, 0.0, 1.0)
+		for p in pieces:
+			if _t < float(p["delay"]):
+				continue
+			var v: Vector2 = p["vel"]
+			v.y += GRAVITY * delta
+			v *= (1.0 - 1.1 * delta)
+			p["vel"] = v
+			var pos: Vector2 = p["pos"]
+			p["pos"] = pos + v * delta
+			p["rot"] = float(p["rot"]) + float(p["spin"]) * delta
+			p["alpha"] = fade
+		queue_redraw()
+		if _t >= LIFE:
+			set_process(false)
+			queue_free()
+
+	func _draw() -> void:
+		for p in pieces:
+			if float(p["alpha"]) <= 0.02:
+				continue
+			var col: Color = p["col"]
+			col.a = float(p["alpha"])
+			var pos: Vector2 = p["pos"]
+			var rot: float = p["rot"]
+			match str(p["kind"]):
+				"strip":
+					draw_set_transform(pos, rot, Vector2.ONE)
+					var sw: float = p["w"]
+					var sh: float = p["h"]
+					draw_rect(Rect2(Vector2(-sw * 0.5, -sh * 0.5), Vector2(sw, sh)), col, true)
+				"dot":
+					draw_set_transform(pos, rot, Vector2.ONE)
+					draw_circle(Vector2.ZERO, float(p["r"]), col)
+				"shape":
+					draw_set_transform(pos, rot, Vector2.ONE)
+					draw_colored_polygon(_shape_points(str(p["shape"]), float(p["r"]) * 1.2), col)
+				"glyph":
+					draw_set_transform(pos, rot, Vector2.ONE)
+					var gf := Ui.font()
+					var gtext := str(p["text"])
+					var gfs := int(p["fs"])
+					var gsz := gf.get_string_size(gtext, HORIZONTAL_ALIGNMENT_LEFT, -1, gfs)
+					draw_string(gf, Vector2(-gsz.x * 0.5, gsz.y * 0.36), gtext, HORIZONTAL_ALIGNMENT_LEFT, -1, gfs, col)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	## أشكال القطع الصغيرة (نفس أسماء Content.SHAPES)
+	static func _shape_points(kind: String, r: float) -> PackedVector2Array:
+		var pts: Array = []
+		match kind:
+			"square":
+				pts = [Vector2(-r, -r), Vector2(r, -r), Vector2(r, r), Vector2(-r, r)]
+			"rectangle":
+				pts = [Vector2(-r * 1.3, -r * 0.7), Vector2(r * 1.3, -r * 0.7), Vector2(r * 1.3, r * 0.7), Vector2(-r * 1.3, r * 0.7)]
+			"triangle":
+				for i in 3:
+					var t1 := -PI * 0.5 + i * TAU / 3.0
+					pts.append(Vector2(cos(t1), sin(t1)) * r)
+			"star":
+				for i in 10:
+					var rr: float = r if i % 2 == 0 else r * 0.45
+					var t2 := -PI * 0.5 + i * PI / 5.0
+					pts.append(Vector2(cos(t2), sin(t2)) * rr)
+			"heart":
+				for i in 22:
+					var t3 := i * TAU / 22.0
+					var x := 16.0 * pow(sin(t3), 3.0)
+					var y := -(13.0 * cos(t3) - 5.0 * cos(2.0 * t3) - 2.0 * cos(3.0 * t3) - cos(4.0 * t3))
+					pts.append(Vector2(x, y) * (r / 16.0))
+			"diamond":
+				pts = [Vector2(0, -r), Vector2(r, 0), Vector2(0, r), Vector2(-r, 0)]
+			"hexagon":
+				for i in 6:
+					var t4 := -PI * 0.5 + i * TAU / 6.0
+					pts.append(Vector2(cos(t4), sin(t4)) * r)
+			"crescent":
+				for i in 14:
+					var t5 := deg_to_rad(50.0) + (i / 13.0) * deg_to_rad(260.0)
+					pts.append(Vector2(cos(t5), sin(t5)) * r)
+				for i in 14:
+					var t6 := deg_to_rad(310.0) + (i / 13.0) * deg_to_rad(100.0)
+					pts.append(Vector2(-r * 0.35, 0.0) + Vector2(cos(t6), sin(t6)) * (r * 0.9))
+			"oval":
+				for i in 18:
+					var t7 := i * TAU / 18.0
+					pts.append(Vector2(cos(t7), sin(t7) * 0.66) * r)
+			_:
+				for i in 16:
+					var t8 := i * TAU / 16.0
+					pts.append(Vector2(cos(t8), sin(t8)) * r)
+		var out := PackedVector2Array()
+		for q in pts:
+			out.append(q)
+		return out
+
+
+static func make(game_id: String, world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	match game_id:
 		"choose":
 			return choose(world_id, element, on_done, on_mistake)
 		"drag":
-			return drag(world_id, element, on_done, on_mistake)
+			return drag(world_id, element, on_done, on_mistake, fx)
 		"complete":
 			return complete(world_id, element, on_done, on_mistake)
 		"balloons":
@@ -202,7 +361,7 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 
 # ============ 2) وضعها في مكانها (اسحبيها إلى الصندوق) ============
 
-static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
+static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	Ui.say("اسحبي %s إلى الصندوق" % element["label"])
 	var item_color := Color.html(str(element["color"]))
 	var border_color := item_color
@@ -242,7 +401,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 		tiles[i] = tiles[j]
 		tiles[j] = tmp
 
-	var state := {"locked": false, "dragging": false, "active": -1}
+	var state := {"locked": false, "dragging": false, "active": -1, "returning": -1}
 	var home: Array = [Vector2.ZERO, Vector2.ZERO]
 	var tile_nodes: Array = []
 
@@ -266,7 +425,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 		var idx := ti
 		var tile_element: Dictionary = el
 		tile.gui_input.connect(func(ev: InputEvent) -> void:
-			if state["locked"]:
+			if state["locked"] or int(state["returning"]) == idx:
 				return
 			if ev is InputEventScreenTouch:
 				var touch := ev as InputEventScreenTouch
@@ -282,7 +441,8 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 					var tgt := target.get_global_rect().get_center()
 					var half: float = target.size.x * 0.62
 					var inside: bool = absf(cur.x - tgt.x) < half and absf(cur.y - tgt.y) < half
-					if inside:
+					var right: bool = int(tile_element["id"]) == int(element["id"])
+					if inside and right:
 						# مغناطيس: البلاطة تنطبق تماماً على الخانة
 						tile.position = target.position + target.size * 0.5 - tile.size * 0.5
 						state["locked"] = true
@@ -290,12 +450,26 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 						var tint := Color(item_color.r, item_color.g, item_color.b, 0.2)
 						target.add_theme_stylebox_override("panel", Ui.flat(tint, 28, 3, border_color))
 						Ui.sfx(tile, "sparkle")
+						if fx != null and is_instance_valid(fx):
+							var cv := ConfettiView.new()
+							fx.add_child(cv)
+							cv.set_anchors_preset(Control.PRESET_FULL_RECT)
+							cv.burst(target.get_global_rect().get_center() - fx.global_position, element)
 						_later(tile, 0.52, on_done)
 					else:
 						var moved: float = tile.position.distance_to(home[idx])
-						tile.position = home[idx]
-						if moved >= 60.0:
-							on_mistake.call()
+						var blame: bool = inside or moved >= 60.0
+						# عودة سلسة إلى المكان الأصلي بدل القفز
+						state["returning"] = idx
+						var tw := tile.create_tween()
+						tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+						tw.tween_property(tile, "position", home[idx], 0.42)
+						tw.finished.connect(func() -> void:
+							if int(state["returning"]) == idx:
+								state["returning"] = -1
+							if blame:
+								on_mistake.call()
+						)
 			elif ev is InputEventScreenDrag and state["dragging"] and int(state["active"]) == idx:
 				tile.position += (ev as InputEventScreenDrag).relative
 		)
@@ -315,6 +489,8 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 		for i in 2:
 			var t: Panel = tile_nodes[i]
 			t.size = Vector2(s, s)
+			if int(state["returning"]) == i:
+				continue
 			if not (bool(state["dragging"]) and int(state["active"]) == i):
 				t.position = home[i]
 	board.resized.connect(layout)
