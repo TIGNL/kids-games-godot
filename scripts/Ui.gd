@@ -94,22 +94,18 @@ static func circle(color: Color, diameter: float, content: String = "") -> Contr
 	return holder
 
 
-## عنصر التعلّم للعرض: لون الآن، وشكل/رقم/حرف لاحقاً. كل شيء IGNORE للمس.
+## عنصر التعلّم للعرض (كما في ElementFace الأصلي). كل شيء IGNORE للمس.
 static func element_view(element: Dictionary, size: float) -> Control:
 	if element.has("glyph"):
 		var box := Control.new()
 		box.custom_minimum_size = Vector2(size, size)
 		box.size = Vector2(size, size)
 		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var l := label(str(element["glyph"]), int(size * 0.62), Color.html(str(element["color"])))
+		var glyph := str(element["glyph"])
+		var ratio := 0.52 if glyph.length() > 1 else 0.72
+		var l := label(glyph, int(size * ratio), Color.html(str(element["color"])))
 		l.set_anchors_preset(Control.PRESET_FULL_RECT)
 		box.add_child(l)
-		if element.has("word"):
-			var w := label(str(element["word"]), int(size * 0.2), INK_SOFT)
-			w.anchor_top = 0.8
-			w.anchor_bottom = 1.12
-			w.anchor_right = 1.0
-			box.add_child(w)
 		return box
 	if element.has("kind"):
 		return circle(Color.html(str(element["color"])), size)

@@ -13,15 +13,7 @@ const GAME_TITLES := {
 	"memory": "ذاكرة البطاقات",
 	"count": "عدّ واختر العدد",
 }
-const PROMPTS := {
-	"choose": "أين %s؟",
-	"drag": "اسحبي %s إلى الصندوق",
-	"complete": "أين اختفى؟",
-	"balloons": "انقري بالونات %s",
-	"bubbles": "انقري فقاعات %s",
-	"memory": "ابحثي عن الأزواج",
-	"count": "كم عددها؟",
-}
+const PROMPTS := {}
 const MAP_OFFSETS := [0.0, 56.0, 80.0, 56.0, 0.0, -56.0, -80.0, -56.0]
 const NODE_SIZE := 90.0
 const NODE_STEP := 122.0
@@ -310,15 +302,7 @@ func _build_game() -> void:
 	var game := Games.make(game_id, _world, _element, _on_game_done, _on_mistake)
 	game.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_game_area.add_child(game)
-	Ui.say(_prompt(game_id))
 	_refresh_top()
-
-
-func _prompt(game_id: String) -> String:
-	var t: String = PROMPTS[game_id]
-	if t.contains("%s"):
-		return t % _element["label"]
-	return t
 
 
 func _on_game_done() -> void:

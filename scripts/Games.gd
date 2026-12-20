@@ -1,10 +1,12 @@
 class_name Games
 extends RefCounted
 
-## الألعاب السبع — كل دالة تعيد Control يملأ منطقة اللعب.
-## on_done: تُنادَى عند إتمام اللعبة.
-## on_mistake: عند خطأ لطيف (بدون أي عقوبة).
+## الألعاب السبع — مطابقة لنسخة Compose الأصلية.
 ## القياسات بوحدات ≈ dp (الشاشة 360×640).
+
+const CUP_COLOR := Color("FFB74D")
+const CUP_RIM := Color("FFA726")
+const FIVE := 5
 
 
 static func make(game_id: String, world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
@@ -16,9 +18,9 @@ static func make(game_id: String, world_id: int, element: Dictionary, on_done: C
 		"complete":
 			return complete(world_id, element, on_done, on_mistake)
 		"balloons":
-			return tap_all(world_id, element, on_done, on_mistake, "balloon")
+			return _floating_game(world_id, element, on_done, on_mistake, "balloon")
 		"bubbles":
-			return tap_all(world_id, element, on_done, on_mistake, "bubble")
+			return _floating_game(world_id, element, on_done, on_mistake, "bubble")
 		"memory":
 			return memory(world_id, element, on_done, on_mistake)
 		"count":
@@ -86,7 +88,7 @@ static func _tile(element: Dictionary, tile_size: float) -> Button:
 static func _tile_number(n: int, tile_size: float) -> Button:
 	var b := Button.new()
 	_style_tile(b, tile_size)
-	var l := Ui.label(str(n), int(tile_size * 0.55), Ui.INK)
+	var l := Ui.label(str(n), int(tile_size * 0.55), Ui.INK_SOFT)
 	_center_in(b, l)
 	return b
 
@@ -109,8 +111,9 @@ static func _mark_wrong_flash(b: Button) -> void:
 # ============ 1) اختر الصحيح — 4 خيارات (2×2) ============
 
 static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
+	Ui.say("اضغطي على %s" % element["label"])
 	var root := _column(16)
-	root.add_child(Ui.label("أين %s؟" % element["label"], 28))
+	root.add_child(Ui.label("أين %s؟" % element["label"], 24))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 12)
@@ -124,219 +127,497 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 		b.pressed.connect(func() -> void:
 			if answered[0]:
 				return
+			Ui.say(opt["label"])
 			if int(opt["id"]) == int(element["id"]):
 				answered[0] = true
 				_mark_correct(b)
 				Ui.sfx(b, "sparkle")
-				Ui.say("أحسنت")
 				_later(b, 0.8, on_done)
 			else:
 				on_mistake.call()
-				Ui.say("جرّبي مرة أخرى")
 				_mark_wrong_flash(b)
 		)
 		grid.add_child(b)
 	return root
 
 
-# ============ 2) وضعها في مكانها (سحب) ============
+# ============ 2) وضعها في مكانها (اسحبيها إلى الصندوق) ============
 
 static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
-	var root := _column(8)
+	Ui.say("اسحبي %s إلى الصندوق" % element["label"])
+	var world_color := Content.world_color(Content.world_of(world_id))
+	var root := _column(10)
 	root.add_child(Ui.label("اسحبي %s إلى الصندوق" % element["label"], 24))
 
-	var arena := Control.new()
-	arena.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	arena.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root.add_child(arena)
+	var board := Control.new()
+	board.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	board.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	board.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(board)
 
-	var drop := Ui.panel(Color(0.95, 0.93, 0.90, 0.6), 22, 3, Ui.SKY)
-	drop.anchor_left = 0.5
-	drop.anchor_right = 0.5
-	drop.anchor_top = 1.0
-	drop.anchor_bottom = 1.0
-	drop.offset_left = -80
-	drop.offset_right = 80
-	drop.offset_top = -160
-	drop.offset_bottom = -36
-	drop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	arena.add_child(drop)
-	var drop_label := Ui.label("ضعيها هنا", 20, Ui.INK_SOFT)
-	drop_label.set_anchors_preset(Control.PRESET_FULL_RECT)
-	drop_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	drop.add_child(drop_label)
+	# صندوق الهدف: إطار بلون العالم، والعنصر يظهر بداخله بشفافية 10%
+	var target := Panel.new()
+	target.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target.add_theme_stylebox_override("panel", Ui.flat(Color.WHITE, 28, 3, world_color))
+	board.add_child(target)
+	var target_center := CenterContainer.new()
+	target_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	target_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target.add_child(target_center)
+	var silhouette := Ui.element_view(element, 92)
+	silhouette.modulate = Color(1, 1, 1, 0.10)
+	silhouette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target_center.add_child(silhouette)
 
-	var tile := Panel.new()
-	tile.size = Vector2(86, 86)
-	tile.mouse_filter = Control.MOUSE_FILTER_STOP
-	tile.add_theme_stylebox_override("panel", Ui.flat(Color.WHITE, 43, 3, Ui.LINE))
-	var view := Ui.element_view(element, 62)
-	view.position = Vector2(12, 12)
-	view.size = Vector2(62, 62)
-	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tile.add_child(view)
-	arena.add_child(tile)
+	# البلاطتان: العنصر الصحيح + مشتّت واحد
+	var tiles: Array = Content.distractors(world_id, int(element["id"]), 1, int(element["id"]) * 31 + 3)
+	tiles.append(element)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(element["id"]) * 7 + 13
+	for i in range(tiles.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp = tiles[i]
+		tiles[i] = tiles[j]
+		tiles[j] = tmp
 
-	var home := [Vector2(40, 14)]
-	var dragging := [false]
-	arena.resized.connect(func() -> void:
-		if not dragging[0]:
-			home[0] = Vector2(arena.size.x * 0.5 - 43.0, 14.0)
-			tile.position = home[0]
-	)
-	tile.gui_input.connect(func(ev: InputEvent) -> void:
-		if ev is InputEventScreenTouch:
-			if ev.pressed:
-				dragging[0] = true
-				tile.move_to_front()
-			else:
-				dragging[0] = false
-				if drop.get_global_rect().has_point(tile.get_global_rect().get_center()):
-					Ui.sfx(tile, "success")
-					Ui.say("أحسنت")
-					tile.visible = false
-					_later(tile, 0.5, on_done)
-				else:
-					tile.position = home[0]
-		elif ev is InputEventScreenDrag and dragging[0]:
-			var dev := ev as InputEventScreenDrag
-			tile.position += dev.relative
-	)
+	var state := {"locked": false, "dragging": false, "active": -1}
+	var home: Array = [Vector2.ZERO, Vector2.ZERO]
+	var tile_nodes: Array = []
+
+	for ti in 2:
+		var el: Dictionary = tiles[ti]
+		var tile := Panel.new()
+		tile.mouse_filter = Control.MOUSE_FILTER_STOP
+		var sb := Ui.flat(Color.WHITE, 24)
+		sb.shadow_color = Color(0, 0, 0, 0.12)
+		sb.shadow_size = 6
+		sb.shadow_offset = Vector2(0, 3)
+		tile.add_theme_stylebox_override("panel", sb)
+		var tc := CenterContainer.new()
+		tc.set_anchors_preset(Control.PRESET_FULL_RECT)
+		tc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tile.add_child(tc)
+		tc.add_child(Ui.element_view(el, 92))
+		board.add_child(tile)
+		tile_nodes.append(tile)
+
+		var idx := ti
+		var tile_element: Dictionary = el
+		tile.gui_input.connect(func(ev: InputEvent) -> void:
+			if state["locked"]:
+				return
+			if ev is InputEventScreenTouch:
+				var touch := ev as InputEventScreenTouch
+				if touch.pressed:
+					state["dragging"] = true
+					state["active"] = idx
+					tile.move_to_front()
+					Ui.say(tile_element["label"])
+				elif int(state["active"]) == idx:
+					state["dragging"] = false
+					state["active"] = -1
+					var cur := tile.get_global_rect().get_center()
+					var tgt := target.get_global_rect().get_center()
+					var half: float = target.size.x * 0.62
+					var inside: bool = absf(cur.x - tgt.x) < half and absf(cur.y - tgt.y) < half
+					if inside:
+						state["locked"] = true
+						silhouette.modulate = Color(1, 1, 1, 1)
+						var tint := Color(world_color.r, world_color.g, world_color.b, 0.2)
+						target.add_theme_stylebox_override("panel", Ui.flat(tint, 28, 3, world_color))
+						Ui.sfx(tile, "sparkle")
+						_later(tile, 0.52, on_done)
+					else:
+						var moved: float = tile.position.distance_to(home[idx])
+						tile.position = home[idx]
+						if moved >= 60.0:
+							on_mistake.call()
+			elif ev is InputEventScreenDrag and state["dragging"] and int(state["active"]) == idx:
+				tile.position += (ev as InputEventScreenDrag).relative
+		)
+
+	var layout := func() -> void:
+		var w := board.size.x
+		var h := board.size.y
+		if w <= 0.0 or h <= 0.0:
+			return
+		var s: float = minf(minf((w - 16.0) / 2.0, (h - 140.0) / 2.0), 170.0)
+		s = maxf(s, 72.0)
+		var cx := w * 0.5
+		target.position = Vector2(cx - s * 0.5, 0.0)
+		target.size = Vector2(s, s)
+		home[0] = Vector2(cx - 8.0 - s, s + 16.0)
+		home[1] = Vector2(cx + 8.0, s + 16.0)
+		for i in 2:
+			var t: Panel = tile_nodes[i]
+			t.size = Vector2(s, s)
+			if not (bool(state["dragging"]) and int(state["active"]) == i):
+				t.position = home[i]
+	board.resized.connect(layout)
+	layout.call_deferred()
+
+	root.add_child(Ui.label("اسحبيها إلى الصندوق", 18, Ui.INK_SOFT))
 	return root
 
 
-# ============ 3) أين اختفى؟ ============
+# ============ 3) أين اختفى؟ — الغميضة بالكؤوس الشفافة ============
 
 static func complete(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
-	var root := _column(20)
-	root.add_child(Ui.label("أين اختفى؟", 28))
-	var pair := Content.distractors(world_id, int(element["id"]), 2, int(element["id"]) * 23 + 7)
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 14)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(row)
-	row.add_child(Ui.element_view(pair[0], 80))
-	var q := Ui.circle(Color("E7E0D6"), 80, "؟")
-	row.add_child(q)
-	row.add_child(Ui.element_view(pair[1], 80))
+	Ui.say("أين %s؟ انظري جيداً" % element["label"])
+	var root := _column(6)
+	var prompt := Ui.label("انظري أين %s؟" % element["label"], 24)
+	root.add_child(prompt)
 
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 10)
-	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	root.add_child(grid)
-	var answered := [false]
-	for o in Content.options(world_id, element, 3, int(element["id"]) * 29 + 11):
-		var opt: Dictionary = o
-		var b := _tile(opt, 92)
-		b.pressed.connect(func() -> void:
-			if answered[0]:
-				return
-			if int(opt["id"]) == int(element["id"]):
-				answered[0] = true
-				_mark_correct(b)
-				Ui.sfx(b, "sparkle")
-				Ui.say("أحسنت")
-				_later(b, 0.8, on_done)
-			else:
-				on_mistake.call()
-				Ui.say("جرّبي مرة أخرى")
-				_mark_wrong_flash(b)
-		)
-		grid.add_child(b)
-	return root
+	# العرضة العلوية: يرى الطفل العنصر قبل التمويه ثم تختفي
+	var top_holder := Control.new()
+	top_holder.custom_minimum_size = Vector2(0, 104)
+	top_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(top_holder)
+	var top_center := CenterContainer.new()
+	top_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_holder.add_child(top_center)
+	top_center.add_child(Ui.element_view(element, 92))
 
+	var arena := Control.new()
+	arena.custom_minimum_size = Vector2(0, 230)
+	arena.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	arena.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(arena)
 
-# ============ 4+5) البالونات / فقاعات الصابون ============
+	# العنصر تحت الكأس الصحيح (كأس رقم 1) — يُرى من خلال الزجاج الشفاف
+	var element_holder := Control.new()
+	element_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	arena.add_child(element_holder)
+	var elem_center := CenterContainer.new()
+	elem_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	elem_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	element_holder.add_child(elem_center)
+	elem_center.add_child(Ui.element_view(element, 76))
 
-static func tap_all(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, style: String) -> Control:
-	var root := _column(10)
-	var what := "البالونات" if style == "balloon" else "فقاعات الصابون"
-	root.add_child(Ui.label("انقري كل %s من لون %s" % [what, element["label"]], 24))
-	var counter := Ui.label("0 / 3", 22, Ui.INK_SOFT)
-	root.add_child(counter)
-
-	var items: Array = [element, element, element]
-	items.append_array(Content.distractors(world_id, int(element["id"]), 3, int(element["id"]) * 31 + 3))
-	var rng := RandomNumberGenerator.new()
-	rng.seed = int(element["id"]) * 41 + 5
-	for i in range(items.size() - 1, 0, -1):
-		var j := rng.randi_range(0, i)
-		var tmp = items[i]
-		items[i] = items[j]
-		items[j] = tmp
-
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 12)
-	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	root.add_child(grid)
-
-	var found := [0]
-	for it in items:
-		var item: Dictionary = it
+	var cups: Array = []
+	var visuals: Array = []
+	var rim_alpha := Color(CUP_RIM.r, CUP_RIM.g, CUP_RIM.b, 0.45)
+	for cup_id in 3:
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(94, 102)
-		for key in ["normal", "hover", "pressed", "focus"]:
+		for key in ["normal", "hover", "pressed", "focus", "disabled"]:
 			b.add_theme_stylebox_override(key, StyleBoxEmpty.new())
-		_center_in(b, _float_item(item, style))
+		var vis := Panel.new()
+		vis.set_anchors_preset(Control.PRESET_FULL_RECT)
+		vis.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vis.add_theme_stylebox_override("panel", _cup_style(0.15, 3, rim_alpha))
+		b.add_child(vis)
+		var rim := Panel.new()
+		rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		rim.anchor_left = 0.07
+		rim.anchor_right = 0.93
+		rim.anchor_top = 0.0
+		rim.anchor_bottom = 0.0
+		rim.offset_top = 0.0
+		rim.offset_bottom = 16.0
+		var rim_sb := StyleBoxFlat.new()
+		rim_sb.bg_color = Color(CUP_RIM.r, CUP_RIM.g, CUP_RIM.b, 0.40)
+		rim_sb.corner_radius_top_left = 40
+		rim_sb.corner_radius_top_right = 40
+		rim.add_theme_stylebox_override("panel", rim_sb)
+		b.add_child(rim)
+		var glint := Panel.new()
+		glint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		glint.position = Vector2(20, 33)
+		glint.size = Vector2(10, 84)
+		glint.add_theme_stylebox_override("panel", Ui.flat(Color(1, 1, 1, 0.25), 5))
+		b.add_child(glint)
+		arena.add_child(b)
+		cups.append(b)
+		visuals.append(vis)
+
+	var hint := Ui.label("حاولي مرة أخرى", 18, Ui.INK_SOFT)
+	hint.visible = false
+	root.add_child(hint)
+
+	var st := {
+		"arena": arena,
+		"top_holder": top_holder,
+		"prompt": prompt,
+		"hint": hint,
+		"element": element,
+		"slots": [0, 1, 2],
+		"shuffling": true,
+		"revealed": -1,
+		"cups": cups,
+		"visuals": visuals,
+		"element_holder": element_holder,
+	}
+
+	for cup_id in 3:
+		var cid: int = cup_id
+		var b: Button = cups[cup_id]
 		b.pressed.connect(func() -> void:
-			if int(item["id"]) == int(element["id"]):
-				b.visible = false
-				found[0] += 1
-				counter.text = "%d / 3" % found[0]
-				Ui.sfx(b, "pop")
-				if found[0] >= 3:
-					_later(b, 0.5, on_done)
-			else:
-				on_mistake.call()
-				_mark_wrong_flash(b)
+			_shell_tap(cid, st, on_done, on_mistake)
 		)
-		grid.add_child(b)
+
+	var layout := func() -> void:
+		if int(st["revealed"]) != -1:
+			return
+		var w: float = arena.size.x
+		if w <= 0.0:
+			return
+		var slot_w: float = w / 3.0
+		var slots: Array = st["slots"]
+		for cid2 in 3:
+			var cb: Button = cups[cid2]
+			var slot: int = slots.find(cid2)
+			cb.size = Vector2(slot_w, 150.0)
+			cb.position = Vector2(slot * slot_w, 0.0)
+			cb.pivot_offset = Vector2(slot_w * 0.5, 75.0)
+		var eslot: int = slots.find(1)
+		element_holder.position = Vector2(eslot * slot_w, 60.0)
+		element_holder.size = Vector2(slot_w, 150.0)
+
+	arena.resized.connect(layout)
+	layout.call_deferred()
+	_shell_run(st, layout)
 	return root
 
 
-static func _float_item(element: Dictionary, style: String) -> Control:
-	var holder := Control.new()
-	var col := Color.html(str(element["color"]))
-	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if style == "balloon":
-		holder.custom_minimum_size = Vector2(70, 96)
-		var bal := Ui.circle(col, 64)
-		bal.position = Vector2(3, 0)
-		holder.add_child(bal)
-		var string := ColorRect.new()
-		string.color = Ui.INK_SOFT
-		string.position = Vector2(33, 62)
-		string.size = Vector2(2, 26)
-		string.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		holder.add_child(string)
+static func _cup_style(alpha: float, border: int, border_color: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(CUP_COLOR.r, CUP_COLOR.g, CUP_COLOR.b, alpha)
+	sb.border_color = border_color
+	sb.set_border_width_all(border)
+	sb.corner_radius_top_left = 56
+	sb.corner_radius_top_right = 56
+	sb.corner_radius_bottom_left = 14
+	sb.corner_radius_bottom_right = 14
+	return sb
+
+
+static func _shell_run(st: Dictionary, layout: Callable) -> void:
+	var arena: Control = st["arena"]
+	if not arena.is_inside_tree():
+		await arena.tree_entered
+	if not is_instance_valid(arena):
+		return
+	var scene_tree := arena.get_tree()
+	await scene_tree.create_timer(1.3).timeout
+	if not is_instance_valid(arena):
+		return
+	(st["top_holder"] as Control).visible = false
+	var prompt: Label = st["prompt"]
+	var element: Dictionary = st["element"]
+	prompt.text = "أين %s؟" % element["label"]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(element["id"]) * 13 + 3
+	var slots: Array = st["slots"]
+	for step in 5:
+		var a := rng.randi_range(0, 2)
+		var b := rng.randi_range(0, 2)
+		while b == a:
+			b = rng.randi_range(0, 2)
+		var tmp = slots[a]
+		slots[a] = slots[b]
+		slots[b] = tmp
+		layout.call()
+		await scene_tree.create_timer(0.58).timeout
+		if not is_instance_valid(arena):
+			return
+	st["shuffling"] = false
+
+
+static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistake: Callable) -> void:
+	if st["shuffling"] or int(st["revealed"]) != -1:
+		return
+	var element: Dictionary = st["element"]
+	var b: Button = st["cups"][cup_id]
+	if cup_id == 1:
+		st["revealed"] = cup_id
+	var prompt: Label = st["prompt"]
+	if cup_id != 1:
+		on_mistake.call()
+		(st["hint"] as Label).visible = true
+		Ui.say("ليس هنا، حاولي مرة أخرى")
+		b.modulate = Color(1.0, 0.82, 0.82)
+		_later(b, 0.35, func() -> void:
+			if is_instance_valid(b):
+				b.modulate = Color.WHITE
+		)
+		return
+	prompt.text = "هل هو هنا؟"
+	var vis: Panel = st["visuals"][cup_id]
+	vis.add_theme_stylebox_override("panel", _cup_style(0.15, 4, Color("66BB6A")))
+	b.position.y -= 78.0
+	b.rotation = deg_to_rad(-13.0)
+	Ui.sfx(b, "sparkle")
+	Ui.say("أحسنتِ! %s" % element["label"])
+	_later(b, 0.7, on_done)
+
+
+# ============ 4+5) البالونات وفقاعات الصابون ============
+
+static func _floating_game(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, style: String) -> Control:
+	var is_balloon := style == "balloon"
+	if is_balloon:
+		Ui.say("انقري كل البالونات واحدة واحدة")
 	else:
-		holder.custom_minimum_size = Vector2(74, 74)
-		var bub := Panel.new()
-		bub.position = Vector2(4, 4)
-		bub.size = Vector2(64, 64)
-		bub.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		bub.add_theme_stylebox_override("panel", Ui.flat(Color(col.r, col.g, col.b, 0.5), 32, 2, Color(col.r, col.g, col.b, 0.85)))
-		holder.add_child(bub)
-		var hi := Ui.circle(Color(1, 1, 1, 0.6), 16)
-		hi.position = Vector2(18, 16)
-		holder.add_child(hi)
-	return holder
+		Ui.say("انقري كل فقاعات %s" % element["label"])
+	var world := Content.world_of(world_id)
+	var world_color := Content.world_color(world)
+
+	var root := _column(8)
+	var prompt_text := "انقري كل البالونات" if is_balloon else "انقري كل فقاعات %s" % element["label"]
+	root.add_child(Ui.label(prompt_text, 24))
+	var counter := Ui.label("0 / 5", 30, world_color)
+	root.add_child(counter)
+
+	var box := Control.new()
+	box.custom_minimum_size = Vector2(0, 340)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(box)
+
+	var hint := Ui.label("ممتاز! استمرّي", 18, Ui.INK_SOFT)
+	hint.visible = false
+	root.add_child(hint)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(element["id"]) * 71 + 21
+	var entries: Array = []
+	var popped := [0]
+
+	for i in FIVE:
+		var xf: float = rng.randf() * (0.62 if is_balloon else 0.66) + (0.06 if is_balloon else 0.05)
+		var phase: float = rng.randf() * 6.28
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		for key in ["normal", "hover", "pressed", "focus"]:
+			b.add_theme_stylebox_override(key, StyleBoxEmpty.new())
+		var visual := Control.new()
+		visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(visual)
+
+		if is_balloon:
+			b.custom_minimum_size = Vector2(78, 132)
+			b.size = Vector2(78, 132)
+			visual.size = Vector2(78, 132)
+			visual.pivot_offset = Vector2(39, 66)
+			var body := Panel.new()
+			body.position = Vector2.ZERO
+			body.size = Vector2(78, 92)
+			body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			body.add_theme_stylebox_override("panel", Ui.flat(Color(world_color.r, world_color.g, world_color.b, 0.92), 46, 4, Color(1, 1, 1, 0.75)))
+			visual.add_child(body)
+			var bc := CenterContainer.new()
+			bc.set_anchors_preset(Control.PRESET_FULL_RECT)
+			bc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			body.add_child(bc)
+			bc.add_child(Ui.element_view(element, 46))
+			var hl := Ui.circle(Color(1, 1, 1, 0.5), 14)
+			hl.position = Vector2(15, 15)
+			body.add_child(hl)
+			var knot := Panel.new()
+			knot.position = Vector2(33.5, 92)
+			knot.size = Vector2(11, 11)
+			knot.pivot_offset = Vector2(5.5, 5.5)
+			knot.rotation = deg_to_rad(45.0)
+			knot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			knot.add_theme_stylebox_override("panel", Ui.flat(world_color, 2))
+			visual.add_child(knot)
+			var string := ColorRect.new()
+			string.position = Vector2(38, 102)
+			string.size = Vector2(2, 30)
+			string.color = Color(0.741, 0.722, 0.690, 0.7)
+			string.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			visual.add_child(string)
+
+			var t: float = fposmod(i * 0.2 + phase * 0.05, 1.0)
+			var breathe: float = 0.93 + 0.11 * sin(phase * 1.7)
+			var sway: float = sin(phase) * 34.0
+			visual.scale = Vector2(breathe, breathe)
+			visual.rotation = deg_to_rad(sway * 0.38)
+		else:
+			b.custom_minimum_size = Vector2(92, 92)
+			b.size = Vector2(92, 92)
+			visual.size = Vector2(92, 92)
+			visual.pivot_offset = Vector2(46, 46)
+			var bubble := Panel.new()
+			bubble.position = Vector2.ZERO
+			bubble.size = Vector2(92, 92)
+			bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			bubble.add_theme_stylebox_override("panel", Ui.flat(Color(0.702, 0.898, 0.988, 0.35), 46, 3, Color(1, 1, 1, 0.6)))
+			visual.add_child(bubble)
+			var bc := CenterContainer.new()
+			bc.set_anchors_preset(Control.PRESET_FULL_RECT)
+			bc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			bubble.add_child(bc)
+			bc.add_child(Ui.element_view(element, 52))
+			var hl1 := Ui.circle(Color(1, 1, 1, 0.55), 18)
+			hl1.position = Vector2(20, 16)
+			bubble.add_child(hl1)
+			var hl2 := Ui.circle(Color(1, 1, 1, 0.40), 8)
+			hl2.position = Vector2(42, 36)
+			bubble.add_child(hl2)
+
+			var t: float = fposmod(i * 0.2 + phase * 0.05, 1.0)
+			var breathe: float = 0.90 + 0.12 * sin(phase)
+			visual.scale = Vector2(breathe, breathe)
+			visual.rotation = deg_to_rad(sin(phase) * 14.0)
+
+		box.add_child(b)
+		var idx := i
+		b.pressed.connect(func() -> void:
+			if not b.visible:
+				return
+			b.visible = false
+			popped[0] += 1
+			Ui.sfx(b, "pop")
+			counter.text = "%d / 5" % popped[0]
+			counter.add_theme_color_override("font_color", Color("4CAF50") if popped[0] >= 5 else world_color)
+			hint.visible = popped[0] > 0 and popped[0] < 5
+			if popped[0] >= 5:
+				_later(b, 0.4, on_done)
+		)
+		entries.append({"button": b, "xf": xf, "phase": phase})
+
+	var layout := func() -> void:
+		var w := box.size.x
+		if w <= 0.0:
+			return
+		for i in entries.size():
+			var en: Dictionary = entries[i]
+			var bt: Button = en["button"]
+			var xf: float = en["xf"]
+			var phase: float = en["phase"]
+			var t: float = fposmod(i * 0.2 + phase * 0.05, 1.0)
+			if is_balloon:
+				var yfrac: float = clampf(0.74 - t * 0.66, 0.02, 0.74)
+				var sway: float = sin(phase) * 34.0
+				bt.position = Vector2(xf * w + sway, yfrac * 340.0)
+			else:
+				var yfrac: float = clampf(0.74 - t * 0.66, 0.03, 0.74)
+				var wobble: float = sin(phase) * 10.0
+				bt.position = Vector2(xf * w + wobble, yfrac * 340.0)
+	box.resized.connect(layout)
+	layout.call_deferred()
+	return root
 
 
-# ============ 6) ذاكرة البطاقات ============
+# ============ 6) ذاكرة البطاقات (معاينة سريعة) ============
 
 static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
+	Ui.say("انظري جيداً ثم ابحثي عن الزوج")
 	var root := _column(16)
-	root.add_child(Ui.label("ابحثي عن الأزواج", 28))
-	var pair: Dictionary = Content.distractors(world_id, int(element["id"]), 1, int(element["id"]) * 37 + 13)[0]
-	var cards: Array = [element, pair, element, pair]
+	var prompt := Ui.label("احفظي البطاقات", 24)
+	prompt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(prompt)
+
+	# زوج العنصر + بطاقتان تكميليتان مختلفتان تماماً
+	var extras: Array = Content.distractors(world_id, int(element["id"]), 2, randi())
+	var cards: Array = [element, element, extras[0], extras[1]]
 	var rng := RandomNumberGenerator.new()
-	rng.seed = int(element["id"]) * 43 + 17
+	rng.randomize()
 	for i in range(cards.size() - 1, 0, -1):
 		var j := rng.randi_range(0, i)
 		var tmp = cards[i]
@@ -345,123 +626,251 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 
 	var grid := GridContainer.new()
 	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 12)
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 16)
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	root.add_child(grid)
 
-	var flipped: Array = []
-	var matched: Array = []
-	var busy := [true]
+	var flipped: Array = [false, false, false, false]
+	var matched: Array = [false, false, false, false]
+	var preview: Array = [true]
+	var busy: Array = [true]
+	var bgs: Array = []
 	var centers: Array = []
-	var faces: Array = []
-	var btns: Array = []
 
-	for ci in cards.size():
-		var face: Dictionary = cards[ci]
+	var render := func(i: int) -> void:
+		var is_face: bool = bool(preview[0]) or bool(flipped[i]) or bool(matched[i])
+		var bg: Panel = bgs[i]
+		var center: CenterContainer = centers[i]
+		if bool(matched[i]):
+			bg.add_theme_stylebox_override("panel", Ui.flat(Color("DFF5E4"), 24, 4, Color("66BB6A")))
+		elif is_face:
+			bg.add_theme_stylebox_override("panel", Ui.flat(Color.WHITE, 24, 2, Ui.LINE))
+		else:
+			bg.add_theme_stylebox_override("panel", Ui.flat(Color("FFE0B2"), 24, 2, Color("F0C891")))
+		for c in center.get_children():
+			center.remove_child(c)
+			c.queue_free()
+		if is_face:
+			center.add_child(Ui.element_view(cards[i], 84))
+		else:
+			center.add_child(DrawnIcon.new("star", Color("E8A23D"), 44.0))
+
+	for ci in 4:
 		var b := Button.new()
-		_style_tile(b, 124)
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(124, 124)
+		for key in ["normal", "hover", "pressed", "focus", "disabled"]:
+			b.add_theme_stylebox_override(key, StyleBoxEmpty.new())
+		var bg := Panel.new()
+		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(bg)
 		var center := CenterContainer.new()
 		center.set_anchors_preset(Control.PRESET_FULL_RECT)
 		center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(center)
-		_set_face(center, face)
 		grid.add_child(b)
+		bgs.append(bg)
 		centers.append(center)
-		faces.append(face)
-		btns.append(b)
+
 		var idx := ci
 		b.pressed.connect(func() -> void:
-			if busy[0] or idx in flipped or idx in matched:
+			if bool(preview[0]) or bool(busy[0]) or bool(matched[idx]) or bool(flipped[idx]):
 				return
-			flipped.append(idx)
-			_set_face(centers[idx], faces[idx])
-			Ui.sfx(b, "pop")
-			if flipped.size() == 2:
-				var a: int = flipped[0]
-				var c: int = flipped[1]
-				if int(faces[a]["id"]) == int(faces[c]["id"]):
-					matched.append(a)
-					matched.append(c)
-					flipped.clear()
-					_mark_correct(btns[a])
-					_mark_correct(btns[c])
-					if matched.size() >= 4:
-						_later(b, 0.6, on_done)
-				else:
-					on_mistake.call()
-					busy[0] = true
-					_later(b, 0.9, func() -> void:
-						_set_face(centers[a], null)
-						_set_face(centers[c], null)
-						flipped.clear()
+			flipped[idx] = true
+			render.call(idx)
+			var open: Array = []
+			for k in 4:
+				if bool(flipped[k]):
+					open.append(k)
+			if open.size() == 2:
+				busy[0] = true
+				var a: int = open[0]
+				var c: int = open[1]
+				_later(b, 0.65, func() -> void:
+					if int(cards[a]["id"]) == int(cards[c]["id"]):
+						matched[a] = true
+						matched[c] = true
+						flipped[a] = false
+						flipped[c] = false
+						render.call(a)
+						render.call(c)
 						busy[0] = false
-					)
+						if int(cards[a]["id"]) == int(element["id"]):
+							on_done.call()
+					else:
+						flipped[a] = false
+						flipped[c] = false
+						render.call(a)
+						render.call(c)
+						busy[0] = false
+						on_mistake.call()
+				)
 		)
 
-	# معاينة قصيرة: تُظهر كل الأزواج ثم تُقلب
-	_later(grid, 1.6, func() -> void:
-		for ci in centers.size():
-			if not (ci in matched) and not (ci in flipped):
-				_set_face(centers[ci], null)
+	for ci in 4:
+		render.call(ci)
+
+	_later(grid, 1.8, func() -> void:
+		preview[0] = false
 		busy[0] = false
+		for ci in 4:
+			render.call(ci)
+		prompt.text = "أين الزوج المطابق لـ %s؟" % element["label"]
 	)
 	return root
-
-
-static func _set_face(center: CenterContainer, element) -> void:
-	for c in center.get_children():
-		center.remove_child(c)
-		c.queue_free()
-	if element == null:
-		center.add_child(Ui.label("؟", 46, Ui.INK_SOFT))
-	else:
-		center.add_child(Ui.element_view(element, 86))
 
 
 # ============ 7) عدّ واختر العدد ============
 
 static func count(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable) -> Control:
-	var root := _column(20)
-	root.add_child(Ui.label("كم عددها؟", 28))
-	var n := (int(element["id"]) - 1) % 3 + 1
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 12)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(row)
-	for i in n:
-		row.add_child(Ui.element_view(element, 58))
+	Ui.say("عُدي واحدة واحدة")
+	var count_n: int = int(element["id"]) if world_id == 3 else ((int(element["id"]) * 7) % 9) + 2
+	var root := _column(12)
+	var prompt := Ui.label("كم عددهم؟", 24)
+	root.add_child(prompt)
 
-	var other := n % 3 + 1
-	var opts: Array = [n, other]
-	var rng := RandomNumberGenerator.new()
-	rng.seed = int(element["id"]) * 47 + 19
-	if rng.randi_range(0, 1) == 1:
-		opts = [other, n]
+	var rows_box := VBoxContainer.new()
+	rows_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	rows_box.add_theme_constant_override("separation", 10)
+	rows_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	rows_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(rows_box)
 
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 16)
-	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	root.add_child(grid)
-	var answered := [false]
-	for num in opts:
-		var value := int(num)
-		var b := _tile_number(value, 104)
-		b.pressed.connect(func() -> void:
-			if answered[0]:
-				return
-			if value == n:
-				answered[0] = true
-				_mark_correct(b)
-				Ui.sfx(b, "sparkle")
-				Ui.say("أحسنت")
-				_later(b, 0.8, on_done)
+	var tapped: Array = []
+	var show_options_box: Array = []
+	var all_done := [false]
+
+	for row_start in range(0, count_n, 5):
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 10)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		rows_box.add_child(row)
+		var row_end: int = mini(row_start + 5, count_n)
+		for idx in range(row_start, row_end):
+			var cell := Control.new()
+			cell.custom_minimum_size = Vector2(58, 58)
+			cell.size = Vector2(58, 58)
+			cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(cell)
+
+			var b := Button.new()
+			b.focus_mode = Control.FOCUS_NONE
+			b.set_anchors_preset(Control.PRESET_FULL_RECT)
+			b.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 14))
+			b.add_theme_stylebox_override("hover", Ui.flat(Color.WHITE, 14))
+			b.add_theme_stylebox_override("pressed", Ui.flat(Color("F6F0E8"), 14))
+			b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+			cell.add_child(b)
+
+			var center := CenterContainer.new()
+			center.set_anchors_preset(Control.PRESET_FULL_RECT)
+			center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.add_child(center)
+			if world_id == 3:
+				# في عالم الأرقام: الأشياء المعدودة دوائر ملوّنة بلون الرقم
+				center.add_child(Ui.circle(Color.html(str(element["color"])), 44))
 			else:
-				on_mistake.call()
-				Ui.say("جرّبي مرة أخرى")
-				_mark_wrong_flash(b)
-		)
-		grid.add_child(b)
+				center.add_child(Ui.element_view(element, 44))
+
+			var badge := Panel.new()
+			badge.position = Vector2(36, 0)
+			badge.size = Vector2(22, 22)
+			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			badge.add_theme_stylebox_override("panel", Ui.flat(Color("66BB6A"), 11))
+			badge.visible = false
+			var badge_label := Ui.label("", 12, Color.WHITE)
+			badge_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+			badge.add_child(badge_label)
+			cell.add_child(badge)
+
+			var item_idx: int = idx
+			b.pressed.connect(func() -> void:
+				if item_idx in tapped:
+					return
+				tapped.append(item_idx)
+				var green := Ui.flat(Color("E8F7EC"), 14)
+				b.add_theme_stylebox_override("normal", green)
+				b.add_theme_stylebox_override("hover", green)
+				b.add_theme_stylebox_override("pressed", green)
+				badge.visible = true
+				badge_label.text = str(tapped.size())
+				Ui.say(Content.NUMBER_NAMES[tapped.size() - 1])
+				if tapped.size() >= count_n and not all_done[0]:
+					all_done[0] = true
+					show_options_box[0].call()
+			)
+
+	# المنطقة السفلية: تلميح ثم خيارا الرقمين
+	var bottom := CenterContainer.new()
+	bottom.custom_minimum_size = Vector2(0, 104)
+	bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(bottom)
+	var stack := VBoxContainer.new()
+	stack.alignment = BoxContainer.ALIGNMENT_CENTER
+	stack.add_theme_constant_override("separation", 8)
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom.add_child(stack)
+	var tap_hint := Ui.label("انقري على كل واحدة لتحدّيها", 18, Ui.INK_SOFT)
+	stack.add_child(tap_hint)
+	var options_row := HBoxContainer.new()
+	options_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	options_row.add_theme_constant_override("separation", 14)
+	options_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	options_row.visible = false
+	stack.add_child(options_row)
+	var wrong_label := Ui.label("عُديها مرة أخرى", 18, Ui.INK_SOFT)
+	wrong_label.visible = false
+	stack.add_child(wrong_label)
+
+	var pool: Array = []
+	for k in range(1, 11):
+		if k != count_n:
+			pool.append(k)
+	var rng_w := RandomNumberGenerator.new()
+	rng_w.seed = count_n * 31 + 5
+	var wrong_one: int = int(pool[rng_w.randi_range(0, pool.size() - 1)])
+	var opts: Array = [count_n, wrong_one]
+	var rng_o := RandomNumberGenerator.new()
+	rng_o.seed = count_n * 13 + 2
+	if rng_o.randi_range(0, 1) == 1:
+		opts = [wrong_one, count_n]
+
+	var show_options := func() -> void:
+		prompt.text = "اختر العدد من بين الرقمين"
+		tap_hint.visible = false
+		options_row.visible = true
+		for o in opts:
+			var val: int = int(o)
+			var ob := Button.new()
+			ob.focus_mode = Control.FOCUS_NONE
+			ob.custom_minimum_size = Vector2(156, 104)
+			var sb := Ui.flat(Color.WHITE, 22)
+			sb.shadow_color = Color(0, 0, 0, 0.10)
+			sb.shadow_size = 5
+			sb.shadow_offset = Vector2(0, 3)
+			ob.add_theme_stylebox_override("normal", sb)
+			ob.add_theme_stylebox_override("hover", Ui.flat(Color("FFFBF4"), 22))
+			ob.add_theme_stylebox_override("pressed", Ui.flat(Color("F6F0E8"), 22))
+			ob.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+			_center_in(ob, Ui.label(str(val), 46, Ui.INK_SOFT))
+			var opt_answered := [false]
+			ob.pressed.connect(func() -> void:
+				if opt_answered[0]:
+					return
+				Ui.say(Content.NUMBER_NAMES[val - 1])
+				if val == count_n:
+					opt_answered[0] = true
+					Ui.sfx(ob, "sparkle")
+					_later(ob, 0.35, on_done)
+				else:
+					on_mistake.call()
+					wrong_label.visible = true
+					_mark_wrong_flash(ob)
+			)
+			options_row.add_child(ob)
+	show_options_box.append(show_options)
 	return root
