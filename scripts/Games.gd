@@ -298,10 +298,6 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 							on_mistake.call()
 			elif ev is InputEventScreenDrag and state["dragging"] and int(state["active"]) == idx:
 				tile.position += (ev as InputEventScreenDrag).relative
-				var center := tile.position + tile.size * 0.5
-				var box_center := target.position + target.size * 0.5
-				if center.distance_to(box_center) < target.size.x * 0.62:
-					tile.position = box_center - tile.size * 0.5
 		)
 
 	var layout := func() -> void:
@@ -374,10 +370,10 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 		var vis := CupView.new()
 		vis.set_anchors_preset(Control.PRESET_FULL_RECT)
 		vis.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		vis.top_color = Color(CUP_COLOR.r, CUP_COLOR.g, CUP_COLOR.b, 0.18)
-		vis.bottom_color = Color(CUP_COLOR.r, CUP_COLOR.g, CUP_COLOR.b, 0.06)
-		vis.border_color = Color(CUP_RIM.r, CUP_RIM.g, CUP_RIM.b, 0.45)
-		vis.strip_color = Color(CUP_RIM.r, CUP_RIM.g, CUP_RIM.b, 0.40)
+		vis.top_color = Color("FFD39B")
+		vis.bottom_color = Color("FFB74D")
+		vis.border_color = Color("F09A28")
+		vis.strip_color = Color("FF9E33")
 		b.add_child(vis)
 		arena.add_child(b)
 		cups.append(b)
@@ -423,7 +419,7 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 			cb.position = Vector2(slot * slot_w, 0.0)
 			cb.pivot_offset = Vector2(slot_w * 0.5, 75.0)
 		var eslot: int = slots.find(1)
-		element_holder.position = Vector2(eslot * slot_w, 60.0)
+		element_holder.position = Vector2(eslot * slot_w, 0.0)
 		element_holder.size = Vector2(slot_w, 150.0)
 
 	arena.resized.connect(layout)
