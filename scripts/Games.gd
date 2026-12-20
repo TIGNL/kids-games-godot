@@ -71,7 +71,6 @@ class CupView extends Control:
 ## قصاصات الاحتفال: ألوانها مشتقة من لون العنصر، وقطعاها من شكله أو رمزه.
 class ConfettiView extends Control:
 	const GRAVITY := 820.0
-	const LIFE := 1.6
 
 	var pieces: Array = []
 	var _t := 0.0
@@ -111,7 +110,6 @@ class ConfettiView extends Control:
 				"w": rng.randf_range(7.0, 13.0),
 				"h": rng.randf_range(11.0, 20.0),
 				"r": rng.randf_range(4.0, 8.0),
-				"alpha": 1.0,
 				"delay": rng.randf_range(0.0, 0.12),
 			}
 			pieces.append(piece)
@@ -131,29 +129,31 @@ class ConfettiView extends Control:
 
 	func _process(delta: float) -> void:
 		_t += delta
-		var fade := clampf((LIFE - _t) / 0.5, 0.0, 1.0)
+		# تستمر القصاصات بنوها الكامل حتى تهبط خارج الشاشة
+		var limit := maxf(size.y, 640.0) + 40.0
+		var alive := false
 		for p in pieces:
 			if _t < float(p["delay"]):
+				alive = true
 				continue
 			var v: Vector2 = p["vel"]
 			v.y += GRAVITY * delta
 			v *= (1.0 - 1.1 * delta)
 			p["vel"] = v
 			var pos: Vector2 = p["pos"]
-			p["pos"] = pos + v * delta
+			pos += v * delta
+			p["pos"] = pos
 			p["rot"] = float(p["rot"]) + float(p["spin"]) * delta
-			p["alpha"] = fade
+			if pos.y < limit:
+				alive = true
 		queue_redraw()
-		if _t >= LIFE:
+		if not alive:
 			set_process(false)
 			queue_free()
 
 	func _draw() -> void:
 		for p in pieces:
-			if float(p["alpha"]) <= 0.02:
-				continue
 			var col: Color = p["col"]
-			col.a = float(p["alpha"])
 			var pos: Vector2 = p["pos"]
 			var rot: float = p["rot"]
 			match str(p["kind"]):
