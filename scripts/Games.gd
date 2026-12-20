@@ -86,31 +86,36 @@ class ConfettiView extends Control:
 		var shape := str(element.get("kind", ""))
 		var palette := _palette(base)
 		var rng := RandomNumberGenerator.new()
-		rng.seed = int(element.get("id", 1)) * 977 + 41
-		for i in 62:
+		rng.randomize()
+		# أشكال القطع المتاحة، تُخلط في كل مرة حتى لا يتكرّر النمط نفسه
+		var kinds: Array = ["strip", "dot"]
+		if shape != "":
+			kinds.append("shape")
+		if glyph != "":
+			kinds.append("glyph")
+		for i in range(kinds.size() - 1, 0, -1):
+			var j := rng.randi_range(0, i)
+			var swap = kinds[i]
+			kinds[i] = kinds[j]
+			kinds[j] = swap
+		for i in 7:
 			var col: Color = palette[rng.randi_range(0, palette.size() - 1)]
-			var kind := "strip"
-			if glyph != "" and rng.randf() < 0.30:
-				kind = "glyph"
-			elif shape != "" and rng.randf() < 0.34:
-				kind = "shape"
-			elif rng.randf() < 0.22:
-				kind = "dot"
-			var a := deg_to_rad(rng.randf_range(-158.0, -22.0))
+			var kind: String = kinds[i % kinds.size()]
+			var a := deg_to_rad(rng.randf_range(-172.0, -8.0))
 			var piece := {
-				"pos": origin + Vector2(rng.randf_range(-18.0, 18.0), rng.randf_range(-10.0, 10.0)),
-				"vel": Vector2(cos(a), sin(a)) * rng.randf_range(220.0, 480.0),
+				"pos": origin + Vector2(rng.randf_range(-26.0, 26.0), rng.randf_range(-14.0, 14.0)),
+				"vel": Vector2(cos(a), sin(a)) * rng.randf_range(190.0, 540.0),
 				"rot": rng.randf_range(0.0, TAU),
-				"spin": rng.randf_range(-9.0, 9.0),
+				"spin": rng.randf_range(-11.0, 11.0),
 				"col": col,
 				"kind": kind,
 				"shape": shape,
 				"text": glyph,
-				"fs": rng.randi_range(15, 24),
-				"w": rng.randf_range(7.0, 13.0),
-				"h": rng.randf_range(11.0, 20.0),
-				"r": rng.randf_range(4.0, 8.0),
-				"delay": rng.randf_range(0.0, 0.12),
+				"fs": rng.randi_range(18, 30),
+				"w": rng.randf_range(9.0, 16.0),
+				"h": rng.randf_range(14.0, 26.0),
+				"r": rng.randf_range(5.0, 10.0),
+				"delay": rng.randf_range(0.0, 0.30),
 			}
 			pieces.append(piece)
 		set_process(true)
