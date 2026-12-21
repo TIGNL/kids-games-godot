@@ -66,7 +66,9 @@ class Switch extends Button:
 static var _font: Font = null
 static var _utterance := 0
 static var speech_volume := 90
+static var speech_rate := 1.0
 static var sfx_volume := 1.0
+static var child_name := ""
 static var _diag: Array = []
 static var _voices_ready := false
 static var _ar_voice := ""

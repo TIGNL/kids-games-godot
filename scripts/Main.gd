@@ -30,6 +30,22 @@ class PathLine extends Control:
 			draw_line(points[i], points[i + 1], line_color, 12.0, true)
 
 
+## حلقة تقدّم حول المستوى الذي تلعبه: قوس يمتلئ بعدد الألعاب المنجزة
+class Ring extends Control:
+	var frac := 0.0
+	var ring_color := Color.WHITE
+	var back_color := Color("E6DCCF")
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.5 - 4.0
+		if r <= 0.0:
+			return
+		draw_arc(c, r, 0.0, TAU, 48, back_color, 4.0, true)
+		if frac > 0.0:
+			draw_arc(c, r, -PI * 0.5, -PI * 0.5 + TAU * clampf(frac, 0.0, 1.0), 48, ring_color, 4.0, true)
+
+
 var _progress := ConfigFile.new()
 var _screen: Control = null
 
@@ -50,13 +66,24 @@ var _map_scroll := 0
 var _map_opened := false
 var _session_start := 0
 var _unlock_count := -1
+var _folded := true
+var _world_offsets: Array = []
+var _open_sections: Dictionary = {}
+var _pin_layer: Control = null
+var _session_stamp := ""
+var _session_secs := 0
+var _session_games := 0
 
 
 func _ready() -> void:
 	_progress.load("user://progress.cfg")
 	Ui.speech_volume = int(_progress.get_value("settings", "speech", 90))
 	Ui.sfx_volume = clampf(float(_progress.get_value("settings", "sfx", 100)) / 100.0, 0.0, 1.0)
+	Ui.speech_rate = clampf(float(_progress.get_value("settings", "rate", 100)) / 100.0, 0.5, 2.0)
+	Ui.child_name = str(_progress.get_value("child", "name", ""))
 	_unlock_count = int(_progress.get_value("debug", "unlock_count", -1))
+	_folded = bool(_progress.get_value("ui", "folded", true))
+	_session_stamp = Time.get_datetime_string_from_system(false, true)
 	_session_start = Time.get_ticks_msec()
 	_show_map()
 
@@ -68,8 +95,15 @@ func _bank_time() -> void:
 	_session_start = now
 	if secs <= 0:
 		return
+	_session_secs += secs
 	var total := int(_progress.get_value("stats", "seconds", 0)) + secs
 	_progress.set_value("stats", "seconds", total)
+	_progress.set_value("sessions", _session_stamp, "%d|%d" % [int(_session_secs / 60), _session_games])
+	var keys := _progress.get_section_keys("sessions")
+	if keys.size() > 12:
+		keys.sort()
+		for i in range(keys.size() - 12):
+			_progress.erase_section_key("sessions", keys[i])
 	_progress.save("user://progress.cfg")
 
 
@@ -90,6 +124,9 @@ func _notification(what: int) -> void:
 
 
 func _on_back() -> void:
+	if _pin_layer != null and is_instance_valid(_pin_layer):
+		_finish_pin()
+		return
 	if _celebration != null and is_instance_valid(_celebration):
 		_celebration.queue_free()
 		_celebration = null
@@ -128,14 +165,50 @@ func _resume_index(world_id: int, level_no: int) -> int:
 	return int(_progress.get_value("resume", "w%d_l%d" % [world_id, level_no], 0))
 
 
-## أول مستوى لم يكتمل بعد — هدف زر «أكمل من هنا»
-func _current_level_index(count: int) -> int:
-	for i in count:
-		if _stars_for(_world, i + 1) == 0:
-			if _unlock_count >= 0 and i >= _unlock_count:
-				return -1
-			return i
-	return -1
+func _global_index(world_id: int, level: int) -> int:
+	var g := 0
+	for w in range(1, world_id):
+		g += Content.elements_for(w).size()
+	return g + level
+
+
+func _total_levels() -> int:
+	var n := 0
+	for w in range(1, Content.WORLDS.size() + 1):
+		n += Content.elements_for(w).size()
+	return n
+
+
+## الموضع الذي سيكمل منه الطفل: آخر موضع محفوظ إن لم يكتمل، وإلا أول مستوى ناقص
+func _current_target() -> Vector2i:
+	var last := str(_progress.get_value("resume", "last", ""))
+	if last != "":
+		var parts := last.split("_")
+		if parts.size() == 2:
+			var w := int(parts[0].substr(1))
+			var l := int(parts[1].substr(1)) - 1
+			if w >= 1 and w <= Content.WORLDS.size():
+				var els := Content.elements_for(w)
+				if l >= 0 and l < els.size() and _stars_for(w, l + 1) == 0:
+					if _unlock_count < 0 or _global_index(w, l) < _unlock_count:
+						return Vector2i(w, l)
+	var g := 0
+	for w in range(1, Content.WORLDS.size() + 1):
+		for i in Content.elements_for(w).size():
+			if _stars_for(w, i + 1) == 0:
+				if _unlock_count >= 0 and g >= _unlock_count:
+					return Vector2i(-1, -1)
+				return Vector2i(w, i)
+			g += 1
+	return Vector2i(-1, -1)
+
+
+## طي/فتح المستويات المنجزة (الفتح يحتاج رمز الوالدين)
+func _set_folded(v: bool) -> void:
+	_folded = v
+	_progress.set_value("ui", "folded", v)
+	_progress.save("user://progress.cfg")
+	_show_map()
 
 
 # ============ تخصيص الألعاب ============
@@ -212,47 +285,21 @@ func _show_map() -> void:
 	col.add_theme_constant_override("separation", 4)
 	margin.add_child(col)
 
-	col.add_child(Ui.label("ألعابي التعليمية", 34))
-	var world := Content.world_of(_world)
-	var world_color := Content.world_color(world)
-	var elements := Content.elements_for(_world)
-	var current := _current_level_index(elements.size())
-	var done_count := 0
-	for i in elements.size():
-		if _stars_for(_world, i + 1) > 0:
-			done_count += 1
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 8)
+	col.add_child(title_row)
+	var app_title := Ui.label("ألعابي التعليمية", 34)
+	app_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(app_title)
 
-	# اسم العالم + شريط تقدّم واضح (4 / 10)
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 8)
-	col.add_child(head)
-	head.add_child(Ui.label(str(world["title"]), 24, world_color))
-	var bar := Control.new()
-	bar.custom_minimum_size = Vector2(0, 10)
-	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	head.add_child(bar)
-	var bar_bg := Panel.new()
-	bar_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bar_bg.add_theme_stylebox_override("panel", Ui.flat(Color("EFE8DE"), 5))
-	bar.add_child(bar_bg)
-	var bar_fill := Panel.new()
-	bar_fill.add_theme_stylebox_override("panel", Ui.flat(world_color, 5))
-	bar.add_child(bar_fill)
-	var ratio := float(done_count) / maxf(1.0, float(elements.size()))
-	bar.resized.connect(func() -> void:
-		bar_fill.size = Vector2(bar.size.x * ratio, bar.size.y)
-	)
-	head.add_child(Ui.label("%d / %d" % [done_count, elements.size()], 16, Ui.INK_SOFT))
-
-	# زر الإعدادات (للوالدين): ضغطة مطوّلة كي لا تصل إليه الطفلة
+	# زر الإعدادات (للوالدين): ضغطة مطوّلة ثم رمز
 	var gear := Ui.button("", Color.WHITE, Ui.INK_SOFT, 20)
-	gear.custom_minimum_size = Vector2(40, 40)
+	gear.custom_minimum_size = Vector2(44, 44)
 	gear.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	gear.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 20))
-	gear.add_theme_stylebox_override("hover", Ui.flat(Color("F5EFE6"), 20))
-	gear.add_theme_stylebox_override("pressed", Ui.flat(Color("EFE8DE"), 20))
-	head.add_child(gear)
+	gear.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 22))
+	gear.add_theme_stylebox_override("hover", Ui.flat(Color("F5EFE6"), 22))
+	gear.add_theme_stylebox_override("pressed", Ui.flat(Color("EFE8DE"), 22))
+	title_row.add_child(gear)
 	var gear_center := CenterContainer.new()
 	gear_center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	gear_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -262,7 +309,7 @@ func _show_map() -> void:
 	hold.one_shot = true
 	hold.wait_time = 0.9
 	gear.add_child(hold)
-	hold.timeout.connect(_show_settings)
+	hold.timeout.connect(func() -> void: _ask_pin(_show_settings))
 	gear.button_down.connect(func() -> void: hold.start())
 	gear.button_up.connect(func() -> void: hold.stop())
 
@@ -270,19 +317,53 @@ func _show_map() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	col.add_child(scroll)
-
-	# موضع التمرير: يُحفظ عند العودة، ويُقفز للمستوى الحالي عند أول فتح في كل جلسة
-	var target_scroll := _map_scroll
-	if not _map_opened:
-		_map_opened = true
-		var cur_level := _current_level_index(elements.size())
-		if cur_level >= 0:
-			target_scroll = maxi(0, int(MAP_TOP + cur_level * NODE_STEP - 170.0))
-	var scrolled := [false]
 	scroll.get_v_scroll_bar().value_changed.connect(func(v: float) -> void: _map_scroll = int(v))
 
-	var height := MAP_TOP + elements.size() * NODE_STEP + MAP_BOTTOM
+	# شريط الأدوات: طي المنجز + مصغّر العوالم
+	var tools := HBoxContainer.new()
+	tools.add_theme_constant_override("separation", 8)
+	col.add_child(tools)
+	var fold := Ui.button("إظهار المنجز" if _folded else "إخفاء المنجز", Color.WHITE, Ui.INK_SOFT, 15)
+	fold.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fold.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 18, 2, Ui.LINE))
+	fold.add_theme_stylebox_override("hover", Ui.flat(Color("FFFBF4"), 18, 2, Ui.LINE))
+	fold.add_theme_stylebox_override("pressed", Ui.flat(Color("F5EEE4"), 18, 2, Ui.LINE))
+	tools.add_child(fold)
+	fold.pressed.connect(func() -> void:
+		if _folded:
+			_ask_pin(func() -> void: _set_folded(false))
+		else:
+			_set_folded(true)
+	)
+	var dots := HBoxContainer.new()
+	dots.add_theme_constant_override("separation", 4)
+	dots.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tools.add_child(dots)
+	for w in range(1, Content.WORLDS.size() + 1):
+		var dot_color := Color.html(str(Content.COLOR_ELEMENTS[(w - 1) % Content.COLOR_ELEMENTS.size()]["color"]))
+		var dot := Button.new()
+		dot.focus_mode = Control.FOCUS_NONE
+		dot.custom_minimum_size = Vector2(24, 24)
+		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		dot.add_theme_stylebox_override("normal", Ui.flat(dot_color, 12))
+		dot.add_theme_stylebox_override("hover", Ui.flat(dot_color.lightened(0.1), 12))
+		dot.add_theme_stylebox_override("pressed", Ui.flat(dot_color.darkened(0.1), 12))
+		dot.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		dots.add_child(dot)
+		var wi := w - 1
+		dot.pressed.connect(func() -> void:
+			if wi < _world_offsets.size():
+				scroll.scroll_vertical = int(_world_offsets[wi])
+		)
+	col.add_child(scroll)
+
+	# كل العوالم في تمرير واحد
+	var visible_levels := 0
+	for w in range(1, Content.WORLDS.size() + 1):
+		for i in Content.elements_for(w).size():
+			if not (_folded and _stars_for(w, i + 1) > 0):
+				visible_levels += 1
+	var height := MAP_TOP + Content.WORLDS.size() * 54.0 + visible_levels * NODE_STEP + MAP_BOTTOM
 
 	var map := Control.new()
 	map.custom_minimum_size = Vector2(0, height)
@@ -290,7 +371,7 @@ func _show_map() -> void:
 	map.mouse_filter = Control.MOUSE_FILTER_PASS
 	scroll.add_child(map)
 
-	# ديكور حيّ خلف العناصر: شمس وغيوم وشجرة وزهور قابلة للمس
+	# ديكور حيّ خلف العناصر
 	var scenery := Scenery.new()
 	scenery.set_anchors_preset(Control.PRESET_FULL_RECT)
 	scenery.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -301,56 +382,137 @@ func _show_map() -> void:
 	path.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map.add_child(path)
 
-	var nodes: Array = []
-	for i in elements.size():
-		var el: Dictionary = elements[i]
-		var done := _stars_for(_world, i + 1) > 0
-		var unlocked := i == 0 or _stars_for(_world, i) > 0
-		if _unlock_count >= 0:
-			unlocked = i < _unlock_count
-		var playable := unlocked and not done
-		var b := _map_node(el, unlocked, world_color, done)
-		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		map.add_child(b)
-		var row: HBoxContainer = null
-		if unlocked:
-			row = HBoxContainer.new()
-			row.alignment = BoxContainer.ALIGNMENT_CENTER
-			row.add_theme_constant_override("separation", 2)
-			row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			if done:
-				row.add_child(DrawnIcon.new("check", Ui.MINT, 18.0))
-			else:
-				row.add_child(DrawnIcon.new("star", Color("E5DED4"), 15.0))
-			map.add_child(row)
-		nodes.append({"button": b, "stars": row, "unlocked": playable, "index": i})
+	var target := _current_target()
+	var ring := Ring.new()
+	ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if target.x >= 1:
+		ring.ring_color = Content.world_color(Content.world_of(target.x))
+		ring.frac = float(_resume_index(target.x, target.y + 1)) / maxf(1.0, float(_game_sequence().size()))
+	map.add_child(ring)
 
+	# رؤوس العوالم: عنوان وشريط تقدّم صغير لكل عالم
+	var headers: Array = []
+	for w in range(1, Content.WORLDS.size() + 1):
+		var wc := Content.world_color(Content.world_of(w))
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 8)
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		map.add_child(hb)
+		hb.add_child(Ui.label(str(Content.world_of(w)["title"]), 22, wc))
+		var wbar := Control.new()
+		wbar.custom_minimum_size = Vector2(0, 8)
+		wbar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wbar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		wbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_child(wbar)
+		var wbg := Panel.new()
+		wbg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		wbg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		wbg.add_theme_stylebox_override("panel", Ui.flat(Color("EFE8DE"), 4))
+		wbar.add_child(wbg)
+		var wfill := Panel.new()
+		wfill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		wfill.add_theme_stylebox_override("panel", Ui.flat(wc, 4))
+		wbar.add_child(wfill)
+		var wels := Content.elements_for(w)
+		var wdone := 0
+		for i in wels.size():
+			if _stars_for(w, i + 1) > 0:
+				wdone += 1
+		var wratio := float(wdone) / maxf(1.0, float(wels.size()))
+		wbar.resized.connect(func() -> void: wfill.size = Vector2(wbar.size.x * wratio, wbar.size.y))
+		hb.add_child(Ui.label("%d/%d" % [wdone, wels.size()], 14, Ui.INK_SOFT))
+		headers.append({"node": hb, "world": w})
+
+	var nodes: Array = []
+	var g := 0
+	var prev_done := true
+	for w in range(1, Content.WORLDS.size() + 1):
+		var wc := Content.world_color(Content.world_of(w))
+		var els := Content.elements_for(w)
+		for i in els.size():
+			var el: Dictionary = els[i]
+			var done := _stars_for(w, i + 1) > 0
+			var unlocked := g == 0 or prev_done
+			if _unlock_count >= 0:
+				unlocked = g < _unlock_count
+			var playable := unlocked and not done
+			var visible := not (_folded and done)
+			var b := _map_node(el, unlocked, wc, done)
+			b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.visible = visible
+			map.add_child(b)
+			var row: HBoxContainer = null
+			if unlocked:
+				row = HBoxContainer.new()
+				row.alignment = BoxContainer.ALIGNMENT_CENTER
+				row.add_theme_constant_override("separation", 2)
+				row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				row.visible = visible
+				if done:
+					row.add_child(DrawnIcon.new("check", Ui.MINT, 18.0))
+				else:
+					row.add_child(DrawnIcon.new("star", Color("E5DED4"), 15.0))
+				map.add_child(row)
+			nodes.append({
+				"button": b, "stars": row, "unlocked": playable,
+				"world": w, "level": i, "visible": visible,
+				"current": target.x == w and target.y == i,
+			})
+			prev_done = done
+			g += 1
+
+	var first_open := not _map_opened
+	_map_opened = true
+	_world_offsets.resize(Content.WORLDS.size())
+	var placed := [false]
+	var cur_py := [-1.0]
 	var layout := func() -> void:
 		var w := map.size.x
 		if w <= 0.0:
 			w = 332.0
 		var cx := w * 0.5
+		var y := MAP_TOP
 		var pts: Array = []
-		for i in nodes.size():
-			var node: Dictionary = nodes[i]
-			var off: float = MAP_OFFSETS[i % MAP_OFFSETS.size()]
-			var px: float = cx + off - NODE_SIZE * 0.5
-			var py: float = MAP_TOP + i * NODE_STEP
-			var b: Button = node["button"]
-			b.position = Vector2(px, py)
-			b.size = Vector2(NODE_SIZE, NODE_SIZE)
-			var row = node["stars"]
-			if row != null:
-				row.position = Vector2(px, py + NODE_SIZE + 2.0)
-				row.size = Vector2(NODE_SIZE, 18.0)
-			if int(node["index"]) == current and bool(node["unlocked"]):
-				_pulse_loop(b)
-			pts.append(Vector2(cx + off, py + NODE_SIZE * 0.5))
+		var vi := 0
+		for wd in range(1, Content.WORLDS.size() + 1):
+			for hd in headers:
+				if int(hd["world"]) == wd:
+					var hn: Control = hd["node"]
+					hn.position = Vector2(14.0, y)
+					hn.size = Vector2(w - 28.0, 42.0)
+					_world_offsets[wd - 1] = y
+			y += 54.0
+			for item in nodes:
+				if int(item["world"]) != wd or not bool(item["visible"]):
+					continue
+				var off: float = MAP_OFFSETS[vi % MAP_OFFSETS.size()]
+				vi += 1
+				var px: float = cx + off - NODE_SIZE * 0.5
+				var py: float = y
+				var b: Button = item["button"]
+				b.position = Vector2(px, py)
+				b.size = Vector2(NODE_SIZE, NODE_SIZE)
+				var row = item["stars"]
+				if row != null:
+					row.position = Vector2(px, py + NODE_SIZE + 2.0)
+					row.size = Vector2(NODE_SIZE, 18.0)
+				pts.append(Vector2(cx + off, py + NODE_SIZE * 0.5))
+				if bool(item["current"]):
+					cur_py[0] = py
+					_pulse_loop(b)
+					ring.position = Vector2(px - 8.0, py - 8.0)
+					ring.size = Vector2(NODE_SIZE + 16.0, NODE_SIZE + 16.0)
+					ring.queue_redraw()
+				y += NODE_STEP
 		path.points = pts
 		path.queue_redraw()
-		if not scrolled[0]:
-			scrolled[0] = true
-			scroll.scroll_vertical = target_scroll
+		if not placed[0]:
+			placed[0] = true
+			if first_open and cur_py[0] >= 0.0:
+				scroll.scroll_vertical = maxi(0, int(cur_py[0] - 170.0))
+			else:
+				scroll.scroll_vertical = _map_scroll
 	map.resized.connect(layout)
 	layout.call_deferred()
 
@@ -358,10 +520,13 @@ func _show_map() -> void:
 	var press_node := [-1]
 	var moved := [0.0]
 	var node_at := func(pos: Vector2) -> int:
-		for item in nodes:
+		for idx in nodes.size():
+			var item: Dictionary = nodes[idx]
+			if not bool(item["visible"]):
+				continue
 			var nb: Button = item["button"]
 			if Rect2(nb.position, nb.size).has_point(pos):
-				return int(item["index"])
+				return idx
 		return -1
 	map.gui_input.connect(func(ev: InputEvent) -> void:
 		if ev is InputEventScreenTouch:
@@ -377,27 +542,27 @@ func _show_map() -> void:
 			else:
 				var released_on: int = node_at.call(t.position)
 				if moved[0] < 12.0 and press_node[0] >= 0 and released_on == press_node[0]:
-					if bool(nodes[press_node[0]]["unlocked"]):
-						_start_level(press_node[0])
+					var item: Dictionary = nodes[press_node[0]]
+					if bool(item["unlocked"]):
+						_start_level(int(item["world"]), int(item["level"]))
 				press_node[0] = -1
 		elif ev is InputEventScreenDrag:
 			moved[0] += (ev as InputEventScreenDrag).relative.length()
 	)
 
 	# زر سفلي مثبّت: يكمل المستوى الحالي من حيث توقفت
-	# (مرفوع عن حافة الشاشة كي لا يلتقطه شريط التنقل في أندرويد)
-	if current >= 0:
-		var resume := Ui.button("أكمل من هنا", world_color, Color.WHITE, 22)
+	if target.x >= 1:
+		var cur_el: Dictionary = Content.elements_for(target.x)[target.y]
+		var resume := Ui.button("أكمل: %s" % cur_el["label"], Content.world_color(Content.world_of(target.x)), Color.WHITE, 20)
 		resume.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 		resume.offset_left = -110
 		resume.offset_right = 110
 		resume.offset_top = -96
 		resume.offset_bottom = -40
 		root.add_child(resume)
-		resume.pressed.connect(func() -> void: _start_level(current))
+		resume.pressed.connect(func() -> void: _start_level(target.x, target.y))
 
 	_set_screen(root)
-
 
 func _background() -> ColorRect:
 	var bg := ColorRect.new()
@@ -455,7 +620,8 @@ func _pulse_loop(node: Control) -> void:
 
 # ============ المستوى ============
 
-func _start_level(index: int) -> void:
+func _start_level(world_id: int, index: int) -> void:
+	_world = world_id
 	_level = index
 	_mistakes = 0
 	_element = Content.elements_for(_world)[index]
@@ -464,7 +630,7 @@ func _start_level(index: int) -> void:
 	if _stars_for(_world, index + 1) == 0:
 		saved = _resume_index(_world, index + 1)
 	_game_index = clampi(saved, 0, _sequence.size() - 1)
-	Ui.trace("level %d game %d" % [index + 1, _game_index])
+	Ui.trace("level %d/%d game %d" % [_world, index + 1, _game_index])
 	_in_level = true
 	_build_level_screen()
 	_build_game()
@@ -572,6 +738,7 @@ func _build_game() -> void:
 func _on_game_done() -> void:
 	Ui.hum(25)
 	_game_index += 1
+	_session_games += 1
 	Ui.trace("game done -> %d" % _game_index)
 	_progress.set_value("stats", "games", int(_progress.get_value("stats", "games", 0)) + 1)
 	_progress.save("user://progress.cfg")
@@ -643,7 +810,10 @@ func _show_celebration(big: bool = false) -> void:
 	var ev := Ui.element_view(_element, 120 if not big else 96)
 	Ui.speakable(ev, _element["label"])
 	col.add_child(ev)
-	col.add_child(Ui.label("أحسنتِ!" if not big else "أكملتِ عالم %s!" % world["title"], 42 if not big else 34, world_color))
+	var cheer := "أحسنتِ!"
+	if Ui.child_name != "":
+		cheer = "أحسنتِ يا %s!" % Ui.child_name
+	col.add_child(Ui.label(cheer if not big else "أكملتِ عالم %s!" % world["title"], 42 if not big else 34, world_color))
 	col.add_child(DrawnIcon.new("star", Ui.SUN, 64.0 if not big else 76.0))
 	if big:
 		var strip := HBoxContainer.new()
@@ -661,9 +831,13 @@ func _show_celebration(big: bool = false) -> void:
 	more.pressed.connect(func() -> void:
 		overlay.queue_free()
 		_celebration = null
-		var next := _level + 1
-		if next < Content.elements_for(_world).size() and _stars_for(_world, next + 1) == 0:
-			_start_level(next)
+		var nw := _world
+		var nl := _level + 1
+		if nl >= Content.elements_for(_world).size():
+			nw = _world + 1
+			nl = 0
+		if nw <= Content.WORLDS.size() and _stars_for(nw, nl + 1) == 0:
+			_start_level(nw, nl)
 		else:
 			_show_map()
 	)
@@ -724,14 +898,13 @@ func _show_pause() -> void:
 	var resume := Ui.button("متابعة", Ui.MINT, Color.WHITE, 24)
 	resume.custom_minimum_size = Vector2(190, 50)
 	col.add_child(resume)
-	# إعادة ضبط مستوى واحد فقط — عنوانه بالأزرق
-	var reset := Ui.button("إعادة ضبط المستوى: «%s»" % _element["label"], Color.WHITE, Ui.SKY, 15)
-	reset.custom_minimum_size = Vector2(190, 36)
-	col.add_child(reset)
-	reset.pressed.connect(func() -> void:
+	# إعادة اللعبة الحالية من أولها
+	var replay := Ui.button("أعيدي اللعبة", Color.WHITE, Ui.SKY, 16)
+	replay.custom_minimum_size = Vector2(190, 36)
+	col.add_child(replay)
+	replay.pressed.connect(func() -> void:
 		_close_pause()
-		_reset_level(_level, false)
-		_start_level(_level)
+		_build_game()
 	)
 	var exit := Ui.button("خروج", Color("EFE8DE"), Ui.INK_SOFT, 22)
 	exit.custom_minimum_size = Vector2(190, 46)
@@ -791,30 +964,35 @@ func _show_settings() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(title)
 
+	# بلا شريط تمرير ظاهر على يمين الشاشة
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	col.add_child(scroll)
 	var inner := VBoxContainer.new()
 	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	inner.add_theme_constant_override("separation", 12)
+	inner.add_theme_constant_override("separation", 10)
 	inner.mouse_filter = Control.MOUSE_FILTER_PASS
 	scroll.add_child(inner)
 
-	# ---- الصوت: النطق والمؤثرات منفصلان ----
-	inner.add_child(_section_title("الصوت"))
-	inner.add_child(_slider_row("صوت النطق", float(Ui.speech_volume), func(v: float) -> void:
+	var audio := _section(inner, "الصوت")
+	audio.add_child(_slider_row("صوت النطق", float(Ui.speech_volume), func(v: float) -> void:
 		Ui.speech_volume = int(v)
 		_save_setting("speech", int(v))
 	))
-	inner.add_child(_slider_row("المؤثرات", Ui.sfx_volume * 100.0, func(v: float) -> void:
+	audio.add_child(_slider_row("المؤثرات", Ui.sfx_volume * 100.0, func(v: float) -> void:
 		Ui.sfx_volume = clampf(v / 100.0, 0.0, 1.0)
 		_save_setting("sfx", int(v))
 	))
+	audio.add_child(_slider_row("سرعة النطق", Ui.speech_rate * 100.0, func(v: float) -> void:
+		Ui.speech_rate = clampf(v / 100.0, 0.5, 2.0)
+		_save_setting("rate", int(v))
+	, 50.0, 150.0, 5.0))
 	var try_row := HBoxContainer.new()
 	try_row.add_theme_constant_override("separation", 10)
 	try_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	inner.add_child(try_row)
+	audio.add_child(try_row)
 	var try_say := Ui.button("جرّبي النطق", Ui.SKY, Color.WHITE, 17)
 	try_row.add_child(try_say)
 	try_say.pressed.connect(func() -> void: Ui.say("مرحبًا يا بطلة"))
@@ -822,46 +1000,20 @@ func _show_settings() -> void:
 	try_row.add_child(try_sfx)
 	try_sfx.pressed.connect(func() -> void: Ui.sfx(root, "pop"))
 
-	# ---- الألعاب: تفعيل/تعطيل وترتيب بالسحب ومعاينة ----
-	inner.add_child(_section_title("الألعاب"))
-	_game_settings(inner)
+	var games_sec := _section(inner, "الألعاب")
+	_game_settings(games_sec)
 
-	# ---- المستويات: فتح مؤقت وإعادة ضبط مستوى واحد ----
-	inner.add_child(_section_title("المستويات"))
-	_level_settings(inner)
+	var levels_sec := _section(inner, "المستويات")
+	_level_settings(levels_sec)
 
-	# ---- ملخص الوالدين والنسخ الاحتياطي ----
-	inner.add_child(_section_title("ملخص الوالدين"))
-	var summary := Ui.label(_summary_text(), 15, Ui.INK_SOFT)
-	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	inner.add_child(summary)
-	var copy_row := VBoxContainer.new()
-	copy_row.add_theme_constant_override("separation", 8)
-	inner.add_child(copy_row)
-	var copy_sum := Ui.button("نسخ الملخص", Ui.LILAC, Color.WHITE, 16)
-	copy_sum.custom_minimum_size = Vector2(200, 40)
-	copy_sum.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	copy_row.add_child(copy_sum)
-	copy_sum.pressed.connect(func() -> void:
-		DisplayServer.clipboard_set(_summary_text())
-		Ui.sfx(root, "sparkle")
-	)
-	var backup := Ui.button("تصدير التقدّم", Ui.SKY, Color.WHITE, 16)
-	copy_row.add_child(backup)
-	backup.pressed.connect(_export_progress)
-	var restore := Ui.button("استيراد التقدّم", Color("EFE8DE"), Ui.INK_SOFT, 16)
-	copy_row.add_child(restore)
-	restore.pressed.connect(_import_progress)
+	var parent_sec := _section(inner, "الوالدان")
+	_parent_settings(parent_sec)
 
 	# الأزرار داخل القائمة تمرّر السحب إلى التمرير مع بقاء النقر يعمل
 	_pass_drags(inner)
 
 	_set_screen(root)
 
-
-## يجعل كل الأزرار داخل صفحة قابلة للتمرير: النقر يعمل، والسحب يمرّ للتمرير
 func _pass_drags(node: Node) -> void:
 	if node is BaseButton:
 		(node as Control).mouse_filter = Control.MOUSE_FILTER_PASS
@@ -869,22 +1021,53 @@ func _pass_drags(node: Node) -> void:
 		_pass_drags(c)
 
 
-func _section_title(text: String) -> Control:
-	var l := Ui.label(text, 20, Ui.INK)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	return l
+## قسم قابل للطي: عنوان بلمسة يفتح ويغلق محتواه
+func _section(box: VBoxContainer, title: String) -> VBoxContainer:
+	var head := Button.new()
+	head.focus_mode = Control.FOCUS_NONE
+	head.custom_minimum_size = Vector2(0, 46)
+	head.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 16, 2, Ui.LINE))
+	head.add_theme_stylebox_override("hover", Ui.flat(Color("FFFBF4"), 16, 2, Ui.LINE))
+	head.add_theme_stylebox_override("pressed", Ui.flat(Color("F5EEE4"), 16, 2, Ui.LINE))
+	head.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	box.add_child(head)
+	var row := HBoxContainer.new()
+	row.set_anchors_preset(Control.PRESET_FULL_RECT)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(row)
+	var chev := DrawnIcon.new("chevron", Ui.INK_SOFT, 16.0)
+	chev.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chev.pivot_offset = Vector2(8, 8)
+	row.add_child(chev)
+	var l := Ui.label(title, 19, Ui.INK)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 10)
+	box.add_child(content)
+	var open := bool(_open_sections.get(title, false))
+	content.visible = open
+	chev.rotation = 0.0 if open else -PI * 0.5
+	head.pressed.connect(func() -> void:
+		var v := not content.visible
+		content.visible = v
+		_open_sections[title] = v
+		chev.rotation = 0.0 if v else -PI * 0.5
+		chev.queue_redraw()
+	)
+	return content
 
 
-func _slider_row(title: String, value: float, cb: Callable) -> Control:
+func _slider_row(title: String, value: float, cb: Callable, minv: float = 0.0, maxv: float = 100.0, step: float = 5.0) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	var t := Ui.label(title, 16, Ui.INK)
 	t.custom_minimum_size = Vector2(88, 0)
 	row.add_child(t)
 	var s := HSlider.new()
-	s.min_value = 0
-	s.max_value = 100
-	s.step = 5
+	s.min_value = minv
+	s.max_value = maxv
+	s.step = step
 	s.value = value
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.custom_minimum_size = Vector2(0, 36)
@@ -897,7 +1080,6 @@ func _slider_row(title: String, value: float, cb: Callable) -> Control:
 		cb.call(x)
 	)
 	return row
-
 
 func _save_setting(key: String, value: Variant) -> void:
 	_progress.set_value("settings", key, value)
@@ -956,6 +1138,7 @@ func _game_settings(box: VBoxContainer) -> void:
 							if y > other.get_global_rect().get_center().y:
 								target += 1
 						_move_game(idx, target)
+						Ui.hum(14)
 						_show_settings()
 			elif ev is InputEventScreenDrag:
 				row.set_meta("drag_on", true)
@@ -989,10 +1172,9 @@ func _move_game(from: int, to: int) -> void:
 
 
 func _level_settings(box: VBoxContainer) -> void:
-	var total := Content.elements_for(_world).size()
+	var total := _total_levels()
 	var opened := _effective_unlock_count()
-	var info := Ui.label("المفتوح: %d من %d" % [opened, total], 16, Ui.INK)
-	box.add_child(info)
+	box.add_child(Ui.label("المفتوح: %d من %d" % [opened, total], 16, Ui.INK))
 
 	# تحكم دقيق: -عالم -5 -1 +1 +5 +عالم
 	var steps := HBoxContainer.new()
@@ -1004,10 +1186,13 @@ func _level_settings(box: VBoxContainer) -> void:
 		var text := ("+%d" % d) if d > 0 else str(d)
 		if absi(d) == total:
 			text = ("+" if d > 0 else "-") + "عالم"
+		var next := opened + d
+		if absi(d) == total:
+			next = _world_step(opened, 1 if d > 0 else -1)
 		var step := _mini_button(text)
 		step.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		steps.add_child(step)
-		step.pressed.connect(func() -> void: _set_unlock_count(opened + d))
+		step.pressed.connect(func() -> void: _set_unlock_count(next))
 
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 8)
@@ -1020,8 +1205,7 @@ func _level_settings(box: VBoxContainer) -> void:
 	var reset_all := Ui.button("إعادة ضبط كل المستويات", Ui.CORAL, Color.WHITE, 15)
 	reset_all.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(reset_all)
-	reset_all.pressed.connect(_reset_all_levels)
-
+	_confirm(reset_all, _reset_all_levels)
 
 func _mini_button(text: String) -> Button:
 	var b := Ui.button(text, Color("EFE8DE"), Ui.INK_SOFT, 13)
@@ -1037,14 +1221,36 @@ func _mini_button(text: String) -> Button:
 
 ## عدد المستويات المفتوحة فعليًا (تجاوز الاختبار أو التقدّم الطبيعي)
 func _effective_unlock_count() -> int:
-	var total := Content.elements_for(_world).size()
 	if _unlock_count >= 0:
-		return clampi(_unlock_count, 0, total)
+		return clampi(_unlock_count, 0, _total_levels())
 	var n := 0
-	while n < total and _stars_for(_world, n + 1) > 0:
-		n += 1
+	var stop := false
+	for w in range(1, Content.WORLDS.size() + 1):
+		if stop:
+			break
+		for i in Content.elements_for(w).size():
+			if _stars_for(w, i + 1) > 0:
+				n += 1
+			else:
+				stop = true
+				break
 	return n
 
+
+## حدود العوالم للقفز بـ«±عالم»
+func _world_step(n: int, dir: int) -> int:
+	var bounds: Array = [0]
+	for w in range(1, Content.WORLDS.size() + 1):
+		bounds.append(int(bounds[bounds.size() - 1]) + Content.elements_for(w).size())
+	if dir > 0:
+		for b in bounds:
+			if int(b) > n:
+				return int(b)
+		return _total_levels()
+	for i in range(bounds.size() - 1, -1, -1):
+		if int(bounds[i]) < n:
+			return int(bounds[i])
+	return 0
 
 func _set_unlock_count(n: int) -> void:
 	var total := Content.elements_for(_world).size()
@@ -1158,6 +1364,8 @@ func _progress_dict() -> Dictionary:
 
 func _export_progress() -> void:
 	DisplayServer.clipboard_set(JSON.stringify(_progress_dict(), "  "))
+	_progress.set_value("backup", "last_export", Time.get_datetime_string_from_system(false, true))
+	_progress.save("user://progress.cfg")
 	Ui.sfx(self, "sparkle")
 
 
@@ -1172,6 +1380,7 @@ func _import_progress() -> void:
 			continue
 		for key in d:
 			fresh.set_value(str(section), str(key), d[key])
+	fresh.set_value("backup", "last_import", Time.get_datetime_string_from_system(false, true))
 	fresh.save("user://progress.cfg")
 	_progress = fresh
 	_show_settings()
@@ -1195,13 +1404,40 @@ func _summary_text() -> String:
 	var top_key := ""
 	var top_n := 0
 	for key in _progress.get_section_keys("mixups"):
+		if not key.begins_with("w"):
+			continue
 		var v := int(_progress.get_value("mixups", key, 0))
 		if v > top_n:
 			top_n = v
 			top_key = key
 	if top_key != "":
 		lines.append("أكثر ما تخطئ فيه: %s (%d)" % [_element_title(top_key), top_n])
-	lines.append("آخر موضع: %s" % str(_progress.get_value("resume", "last", "البداية")))
+	var top_game := ""
+	var top_game_n := 0
+	for key in _progress.get_section_keys("mixups"):
+		if not key.begins_with("game_"):
+			continue
+		var v := int(_progress.get_value("mixups", key, 0))
+		if v > top_game_n:
+			top_game_n = v
+			top_game = key.substr(5)
+	if top_game != "":
+		lines.append("أصعب لعبة: %s (%d)" % [str(GAME_TITLES.get(top_game, top_game)), top_game_n])
+	lines.append("آخر موضع: %s" % _position_title(str(_progress.get_value("resume", "last", ""))))
+	var keys := _progress.get_section_keys("sessions")
+	keys.sort()
+	if keys.size() > 0:
+		lines.append("")
+		lines.append("سجل الجلسات:")
+		for i in range(keys.size() - 1, maxi(-1, keys.size() - 6), -1):
+			var k: String = keys[i]
+			var parts := str(_progress.get_value("sessions", k, "0|0")).split("|")
+			var mins := 0
+			var gn := 0
+			if parts.size() == 2:
+				mins = int(parts[0])
+				gn = int(parts[1])
+			lines.append("• %s: %d دقيقة، %d ألعاب" % [k, mins, gn])
 	lines.append("")
 	lines.append("النطق (تشخيص):")
 	lines.append(Ui.diag_report())
@@ -1218,3 +1454,263 @@ func _element_title(key: String) -> String:
 	if e >= 1 and e <= els.size():
 		return "%s (%s)" % [els[e - 1]["label"], Content.world_of(w)["title"]]
 	return key
+
+
+# ============ الوالدان: الاسم والرمز والملخص والنسخ الاحتياطي ============
+
+func _parent_settings(box: VBoxContainer) -> void:
+	# اسم الطفلة
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 8)
+	box.add_child(name_row)
+	name_row.add_child(Ui.label("اسم الطفلة", 16))
+	var name_edit := LineEdit.new()
+	name_edit.text = Ui.child_name
+	name_edit.placeholder_text = "مثال: سارة"
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.add_theme_font_override("font", Ui.font())
+	name_edit.add_theme_font_size_override("font_size", 16)
+	name_edit.add_theme_color_override("font_color", Ui.INK)
+	name_edit.add_theme_color_override("caret_color", Ui.INK)
+	name_edit.add_theme_color_override("font_placeholder_color", Color("B3ABA0"))
+	name_row.add_child(name_edit)
+	name_edit.text_changed.connect(func(t: String) -> void:
+		Ui.child_name = t.strip_edges()
+		_progress.set_value("child", "name", Ui.child_name)
+		_progress.save("user://progress.cfg")
+	)
+
+	# رمز الوالدين
+	var pin_row := HBoxContainer.new()
+	pin_row.add_theme_constant_override("separation", 8)
+	box.add_child(pin_row)
+	var pin_label := Ui.label("رمز الوالدين (4 أرقام)", 16)
+	pin_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pin_row.add_child(pin_label)
+	var change_pin := Ui.button("تغيير الرمز", Color("EFE8DE"), Ui.INK_SOFT, 15)
+	pin_row.add_child(change_pin)
+	change_pin.pressed.connect(func() -> void:
+		_pin_pad("أدخلي الرمز الجديد", func(code: String) -> bool:
+			_progress.set_value("parent", "pin", code)
+			_progress.save("user://progress.cfg")
+			Ui.say("تم تغيير الرمز")
+			return true
+		)
+	)
+
+	# الملخص
+	var summary := Ui.label(_summary_text(), 15, Ui.INK_SOFT)
+	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(summary)
+
+	var copy_sum := Ui.button("نسخ الملخص", Ui.LILAC, Color.WHITE, 16)
+	_full_width_button(box, copy_sum)
+	copy_sum.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set(_summary_text())
+		Ui.sfx(self, "sparkle")
+	)
+	var export_b := Ui.button("تصدير التقدّم", Ui.SKY, Color.WHITE, 16)
+	_full_width_button(box, export_b)
+	export_b.pressed.connect(_export_progress)
+	var import_b := Ui.button("استيراد التقدّم", Color("EFE8DE"), Ui.INK_SOFT, 16)
+	_full_width_button(box, import_b)
+	_confirm(import_b, _import_progress)
+	var stats_b := Ui.button("إعادة تعيين الإحصاءات", Color("EFE8DE"), Ui.INK_SOFT, 16)
+	_full_width_button(box, stats_b)
+	_confirm(stats_b, _reset_stats)
+	var settings_b := Ui.button("إعادة تعيين الإعدادات فقط", Color("EFE8DE"), Ui.INK_SOFT, 16)
+	_full_width_button(box, settings_b)
+	_confirm(settings_b, _reset_settings)
+
+	var backup_line := "لا نسخة احتياطية بعد"
+	var last_export := str(_progress.get_value("backup", "last_export", ""))
+	var last_import := str(_progress.get_value("backup", "last_import", ""))
+	if last_export != "":
+		backup_line = "آخر تصدير: %s" % last_export
+	if last_import != "":
+		backup_line += "   |   آخر استيراد: %s" % last_import
+	box.add_child(Ui.label(backup_line, 13, Ui.INK_SOFT))
+
+
+func _full_width_button(box: VBoxContainer, b: Button) -> void:
+	b.custom_minimum_size = Vector2(200, 40)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.add_child(b)
+
+
+## تأكيد بضغطة ثانية للإجراءات المدمّرة
+func _confirm(button: Button, action: Callable) -> void:
+	button.pressed.connect(func() -> void:
+		var until := int(button.get_meta("armed_until", 0))
+		if until != 0 and Time.get_ticks_msec() < until:
+			button.set_meta("armed_until", 0)
+			action.call()
+			return
+		button.set_meta("armed_until", Time.get_ticks_msec() + 3000)
+		var old := button.text
+		button.text = "متأكد؟ اضغط مرة أخرى"
+		get_tree().create_timer(3.0).timeout.connect(func() -> void:
+			if not is_instance_valid(button):
+				return
+			if int(button.get_meta("armed_until", 0)) != 0 and Time.get_ticks_msec() >= int(button.get_meta("armed_until", 0)):
+				button.set_meta("armed_until", 0)
+				button.text = old
+		)
+	)
+
+
+func _reset_stats() -> void:
+	for section in ["stats", "mixups", "sessions"]:
+		_progress.erase_section(section)
+	_progress.save("user://progress.cfg")
+	_show_settings()
+
+
+func _reset_settings() -> void:
+	for section in ["settings", "games", "child"]:
+		_progress.erase_section(section)
+	Ui.speech_volume = 90
+	Ui.sfx_volume = 1.0
+	Ui.speech_rate = 1.0
+	Ui.child_name = ""
+	_progress.save("user://progress.cfg")
+	_show_settings()
+
+
+# ============ رمز الوالدين ============
+
+func _pin() -> String:
+	return str(_progress.get_value("parent", "pin", "1234"))
+
+
+## يطلب الرمز ثم ينفّذ ما بعد النجاح — في كل محاولة فتح
+func _ask_pin(on_ok: Callable) -> void:
+	_pin_pad("للوالدين فقط", func(code: String) -> bool:
+		if code == _pin():
+			on_ok.call()
+			return true
+		return false
+	)
+
+
+## لوحة أرقام من 4 خانات؛ check تعيد true إن كان الرمز مقبولًا
+func _pin_pad(title: String, check: Callable) -> void:
+	if _pin_layer != null and is_instance_valid(_pin_layer):
+		return
+	var overlay := Control.new()
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var dim := ColorRect.new()
+	dim.color = Color(0.24, 0.22, 0.2, 0.4)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(center)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", Ui.flat(Color.WHITE, 28))
+	center.add_child(card)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 22)
+	margin.add_theme_constant_override("margin_right", 22)
+	margin.add_theme_constant_override("margin_top", 18)
+	margin.add_theme_constant_override("margin_bottom", 18)
+	card.add_child(margin)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	margin.add_child(col)
+	col.add_child(Ui.label(title, 20))
+	var dots_row := HBoxContainer.new()
+	dots_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	dots_row.add_theme_constant_override("separation", 10)
+	col.add_child(dots_row)
+	var dots: Array = []
+	for i in 4:
+		var dot := Panel.new()
+		dot.custom_minimum_size = Vector2(16, 16)
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		dot.add_theme_stylebox_override("panel", Ui.flat(Color("EFE8DE"), 8))
+		dots_row.add_child(dot)
+		dots.append(dot)
+	var code := [""]
+	var refresh := func() -> void:
+		for i in 4:
+			var on: bool = i < str(code[0]).length()
+			(dots[i] as Panel).add_theme_stylebox_override("panel", Ui.flat(Ui.SKY if on else Color("EFE8DE"), 8))
+	var press := func(d: String) -> void:
+		if str(code[0]).length() >= 4:
+			return
+		code[0] = str(code[0]) + d
+		refresh.call()
+		if str(code[0]).length() == 4:
+			var ok: bool = bool(check.call(str(code[0])))
+			if ok:
+				_finish_pin()
+			else:
+				code[0] = ""
+				refresh.call()
+				var tw := dots_row.create_tween()
+				tw.tween_property(dots_row, "modulate", Color(1.0, 0.55, 0.55), 0.1)
+				tw.tween_property(dots_row, "modulate", Color.WHITE, 0.25)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	col.add_child(grid)
+	for k in range(1, 10):
+		var key := Ui.button(str(k), Color("F6F0E8"), Ui.INK, 20)
+		key.custom_minimum_size = Vector2(62, 46)
+		grid.add_child(key)
+		var digit := str(k)
+		key.pressed.connect(func() -> void: press.call(digit))
+	var clear := Ui.button("مسح", Color("F6F0E8"), Ui.INK_SOFT, 14)
+	clear.custom_minimum_size = Vector2(62, 46)
+	grid.add_child(clear)
+	clear.pressed.connect(func() -> void:
+		code[0] = ""
+		refresh.call()
+	)
+	var zero := Ui.button("0", Color("F6F0E8"), Ui.INK, 20)
+	zero.custom_minimum_size = Vector2(62, 46)
+	grid.add_child(zero)
+	zero.pressed.connect(func() -> void: press.call("0"))
+	var del := Ui.button("حذف", Color("F6F0E8"), Ui.INK_SOFT, 14)
+	del.custom_minimum_size = Vector2(62, 46)
+	grid.add_child(del)
+	del.pressed.connect(func() -> void:
+		var s := str(code[0])
+		if s.length() > 0:
+			code[0] = s.substr(0, s.length() - 1)
+			refresh.call()
+	)
+	var cancel := Ui.button("إلغاء", Color("EFE8DE"), Ui.INK_SOFT, 15)
+	cancel.custom_minimum_size = Vector2(190, 38)
+	cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	col.add_child(cancel)
+	cancel.pressed.connect(_finish_pin)
+	add_child(overlay)
+	_pin_layer = overlay
+	Ui.spring_buttons(overlay)
+	Ui.pop_in.call_deferred(card, 0.3, 0.8)
+
+
+func _finish_pin() -> void:
+	if _pin_layer != null and is_instance_valid(_pin_layer):
+		_pin_layer.queue_free()
+	_pin_layer = null
+
+
+func _position_title(s: String) -> String:
+	if s == "":
+		return "البداية"
+	var parts := s.split("_")
+	if parts.size() != 2:
+		return s
+	var w := int(parts[0].substr(1))
+	var l := int(parts[1].substr(1))
+	if w < 1 or w > Content.WORLDS.size():
+		return s
+	return "%s — المستوى %d" % [Content.world_of(w)["title"], l]

@@ -64,3 +64,9 @@ func _draw() -> void:
 			for k in 3:
 				var dy := c.y + (k - 1) * s * 0.26
 				draw_line(Vector2(c.x - s * 0.35, dy), Vector2(c.x + s * 0.35, dy), color, maxf(2.0, s * 0.09), true)
+		"chevron":
+			var q1 := c + Vector2(-s * 0.28, -s * 0.12)
+			var q2 := c + Vector2(0.0, s * 0.2)
+			var q3 := c + Vector2(s * 0.28, -s * 0.12)
+			draw_line(q1, q2, color, maxf(2.0, s * 0.12), true)
+			draw_line(q2, q3, color, maxf(2.0, s * 0.12), true)
