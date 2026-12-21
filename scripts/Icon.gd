@@ -39,3 +39,14 @@ func _draw() -> void:
 			var body := Rect2(c.x - s * 0.30, c.y - s * 0.04, s * 0.60, s * 0.44)
 			draw_rect(body, color, true)
 			draw_arc(Vector2(c.x, c.y - s * 0.06), s * 0.24, PI, TAU, 18, color, s * 0.14, true)
+		"pause":
+			var bw := s * 0.18
+			var bh := s * 0.52
+			draw_rect(Rect2(c.x - s * 0.22, c.y - bh * 0.5, bw, bh), color, true)
+			draw_rect(Rect2(c.x + s * 0.04, c.y - bh * 0.5, bw, bh), color, true)
+		"check":
+			var p1 := c + Vector2(-s * 0.30, 0.0)
+			var p2 := c + Vector2(-s * 0.10, s * 0.22)
+			var p3 := c + Vector2(s * 0.30, -s * 0.22)
+			draw_line(p1, p2, color, maxf(2.0, s * 0.14), true)
+			draw_line(p2, p3, color, maxf(2.0, s * 0.14), true)

@@ -16,6 +16,10 @@ const LINE := Color("EFE8DE")
 
 static var _font: Font = null
 static var _utterance := 0
+static var speech_volume := 90
+static var sfx_volume := 1.0
+static var _diag: Array = []
+const PRAISES := ["أحسنتِ!", "ما شاء الله!", "رائعة يا بطلة!", "ممتازة!", "أنتِ نجمة!", "أبدعتِ!"]
 
 
 static func font() -> Font:
@@ -112,21 +116,97 @@ static func element_view(element: Dictionary, size: float) -> Control:
 	return circle(Color.html(str(element["color"])), size)
 
 
+## ينطق النص مع إيقاف أي نطق سابق، ويسجّل تشخيصًا لمساعدة الوالدين على حلّ مشكلة النطق
 static func say(text: String) -> void:
-	if not DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
-		return
-	_utterance += 1
+	var has_tts := DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH)
+	if has_tts:
+		DisplayServer.tts_stop()
+	var ar: Variant = []
+	var every: Variant = []
+	if has_tts:
+		ar = DisplayServer.tts_get_voices_for_language("ar")
+		every = DisplayServer.tts_get_voices()
 	var voice := ""
-	var voices := DisplayServer.tts_get_voices_for_language("ar")
-	if voices.size() > 0:
-		voice = voices[0]
-	DisplayServer.tts_speak(text, voice, 90, 1.0, 1.0, _utterance)
+	if ar.size() > 0:
+		voice = ar[0]
+	_utterance += 1
+	if has_tts:
+		DisplayServer.tts_speak(text, voice, clampi(speech_volume, 0, 100), 1.0, 1.0, _utterance)
+	var line := "%s | %s | tts=%s ar=%d all=%d voice=%s" % [Time.get_time_string_from_system(), text, str(has_tts), ar.size(), every.size(), voice]
+	_diag.append(line)
+	if _diag.size() > 100:
+		_diag.pop_front()
+	_write_diag(line)
+
+
+## يقطع النطق الحالي فورًا
+static func stop_speech() -> void:
+	if DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
+		DisplayServer.tts_stop()
+
+
+## جملة مدح عشوائية حتى لا تتكرر نفس الكلمة
+static func praise() -> String:
+	return PRAISES[randi() % PRAISES.size()]
+
+
+## اهتزاز خفيف (لا يفعل شيئًا على الأجهزة التي لا تدعمه)
+static func hum(ms: int = 10) -> void:
+	Input.vibrate_handheld(clampi(ms, 1, 400))
+
+
+## يجعل عنصرًا يعيد نطق نصه عند اللمس
+static func speakable(node: Control, text: String) -> void:
+	if node == null:
+		return
+	node.mouse_filter = Control.MOUSE_FILTER_STOP
+	node.gui_input.connect(func(ev: InputEvent) -> void:
+		var touched := false
+		if ev is InputEventScreenTouch:
+			touched = (ev as InputEventScreenTouch).pressed
+		elif ev is InputEventMouseButton:
+			touched = (ev as InputEventMouseButton).pressed
+		if touched:
+			say(text)
+			spring(node)
+	)
+
+
+## تقرير تشخيصي عن النطق: هل الميزة موجودة، وما الأصوات المتاحة، وآخر المحاولات
+static func diag_report() -> String:
+	var lines: Array = []
+	var has_tts := DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH)
+	lines.append("tts=%s" % str(has_tts))
+	if has_tts:
+		lines.append("ar voices: %s" % str(DisplayServer.tts_get_voices_for_language("ar")))
+		lines.append("all voices: %s" % str(DisplayServer.tts_get_voices()))
+	lines.append_array(_diag.slice(maxi(0, _diag.size() - 30)))
+	return "\n".join(lines)
+
+
+## سجل على القرص (نظام الملفات الداخلي للتطبيق) يُقصّ عند 30KB
+static func _write_diag(line: String) -> void:
+	var path := "user://diag.log"
+	var f: FileAccess = null
+	if FileAccess.file_exists(path):
+		f = FileAccess.open(path, FileAccess.READ_WRITE)
+		if f != null and f.get_length() > 30000:
+			f.close()
+			f = FileAccess.open(path, FileAccess.WRITE)
+	else:
+		f = FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return
+	f.seek_end()
+	f.store_line(line)
+	f.close()
 
 
 ## سحق وتمدد نابض عند اللمس (spring) — يلغي أي نبضة سابقة على نفس العنصر
 static func spring(node: Control) -> void:
 	if node == null or not is_instance_valid(node) or not node.is_inside_tree():
 		return
+	hum(8)
 	var old: Tween = null
 	if node.has_meta("spring_tween"):
 		old = node.get_meta("spring_tween") as Tween
@@ -172,6 +252,8 @@ static func sfx(parent: Node, sound: String, pitch: float = 1.0) -> void:
 	var p := AudioStreamPlayer.new()
 	p.stream = stream
 	p.pitch_scale = clampf(pitch, 0.5, 2.0)
+	if sfx_volume < 1.0:
+		p.volume_db = linear_to_db(maxf(sfx_volume, 0.001))
 	parent.get_tree().root.add_child(p)
 	p.finished.connect(p.queue_free)
 	p.play()

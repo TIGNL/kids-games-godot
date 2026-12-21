@@ -331,6 +331,25 @@ static func _mark_wrong_flash(b: Button) -> void:
 	)
 
 
+## تلميح لطيف بدل العقوبة: تخفت المشتّتات وينبض الخيار الصحيح
+static func _hint(correct: Control, others: Array = []) -> void:
+	for o in others:
+		var c := o as Control
+		if c == null or not is_instance_valid(c) or c == correct:
+			continue
+		var dim := c.create_tween()
+		dim.tween_property(c, "modulate:a", 0.35, 0.25)
+		dim.tween_interval(1.1)
+		dim.tween_property(c, "modulate:a", 1.0, 0.35)
+	if correct == null or not is_instance_valid(correct):
+		return
+	correct.pivot_offset = correct.size * 0.5
+	var pulse := correct.create_tween()
+	pulse.set_loops(2)
+	pulse.tween_property(correct, "scale", Vector2(1.12, 1.12), 0.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	pulse.tween_property(correct, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
 ## قصاصات الاحتفال عند الإجابة الصحيحة — من نقطة ضغط اللاعب على الشاشة
 static func _burst(fx: Control, global_pos: Vector2, element: Dictionary) -> void:
 	if fx == null or not is_instance_valid(fx):
@@ -346,7 +365,9 @@ static func _burst(fx: Control, global_pos: Vector2, element: Dictionary) -> voi
 static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	Ui.say("اضغطي على %s" % element["label"])
 	var root := _column(16)
-	root.add_child(Ui.label("أين %s؟" % element["label"], 24))
+	var prompt := Ui.label("أين %s؟" % element["label"], 24)
+	root.add_child(prompt)
+	Ui.speakable(prompt, "أين %s؟" % element["label"])
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 12)
@@ -354,9 +375,23 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	root.add_child(grid)
 	var answered := [false]
-	for o in Content.options(world_id, element, 4, int(element["id"]) * 17 + 9):
+	var option_buttons: Array = []
+	var correct_buttons: Array = []
+	# عشوائية في كل محاولة: نفس العنصر لا يعيد نفس الترتيب
+	var options := Content.options(world_id, element, 4, int(element["id"]) * 17 + 9)
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	for i in range(options.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp = options[i]
+		options[i] = options[j]
+		options[j] = tmp
+	for o in options:
 		var opt: Dictionary = o
 		var b := _tile(opt, 124)
+		option_buttons.append(b)
+		if int(opt["id"]) == int(element["id"]):
+			correct_buttons.append(b)
 		# نقطة اللمس الفعلية على الشاشة — منها تنطلق القصاصات
 		var press_at := [Vector2(-1.0, -1.0)]
 		b.gui_input.connect(func(ev: InputEvent) -> void:
@@ -384,6 +419,10 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 			else:
 				on_mistake.call()
 				_mark_wrong_flash(b)
+				var cb: Control = null
+				if correct_buttons.size() > 0:
+					cb = correct_buttons[0]
+				_hint(cb, option_buttons)
 		)
 		grid.add_child(b)
 	return root
@@ -398,7 +437,9 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 	if item_color.r > 0.93 and item_color.g > 0.93 and item_color.b > 0.93:
 		border_color = Color("D9D2C7")
 	var root := _column(10)
-	root.add_child(Ui.label("اسحبي %s إلى الصندوق" % element["label"], 24))
+	var prompt := Ui.label("اسحبي %s إلى الصندوق" % element["label"], 24)
+	root.add_child(prompt)
+	Ui.speakable(prompt, "اسحبي %s إلى الصندوق" % element["label"])
 
 	var board := Control.new()
 	board.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -424,7 +465,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 	var tiles: Array = Content.distractors(world_id, int(element["id"]), 1, int(element["id"]) * 31 + 3)
 	tiles.append(element)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = int(element["id"]) * 7 + 13
+	rng.randomize()
 	for i in range(tiles.size() - 1, 0, -1):
 		var j := rng.randi_range(0, i)
 		var tmp = tiles[i]
@@ -434,6 +475,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 	var state := {"locked": false, "dragging": false, "active": -1, "returning": -1}
 	var home: Array = [Vector2.ZERO, Vector2.ZERO]
 	var tile_nodes: Array = []
+	var correct_tiles: Array = []
 
 	for ti in 2:
 		var el: Dictionary = tiles[ti]
@@ -451,6 +493,8 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 		tc.add_child(Ui.element_view(el, 92))
 		board.add_child(tile)
 		tile_nodes.append(tile)
+		if int(el["id"]) == int(element["id"]):
+			correct_tiles.append(tile)
 
 		var idx := ti
 		var tile_element: Dictionary = el
@@ -463,6 +507,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 					state["dragging"] = true
 					state["active"] = idx
 					tile.move_to_front()
+					Ui.hum(10)
 					Ui.say(tile_element["label"])
 				elif int(state["active"]) == idx:
 					state["dragging"] = false
@@ -502,6 +547,10 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 							if int(state["returning"]) == idx:
 								state["returning"] = -1
 							if blame:
+								var ct: Control = null
+								if correct_tiles.size() > 0:
+									ct = correct_tiles[0]
+								_hint(ct, [])
 								on_mistake.call()
 						)
 			elif ev is InputEventScreenDrag and state["dragging"] and int(state["active"]) == idx:
@@ -543,6 +592,7 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 	var root := _column(6)
 	var prompt := Ui.label("انظري أين %s؟" % element["label"], 24)
 	root.add_child(prompt)
+	Ui.speakable(prompt, "انظري أين %s؟" % element["label"])
 
 	# العرضة العلوية: يرى الطفل العنصر قبل التمويه ثم تختفي
 	var top_holder := Control.new()
@@ -554,7 +604,9 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 	top_center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_holder.add_child(top_center)
-	top_center.add_child(Ui.element_view(element, 92))
+	var top_el := Ui.element_view(element, 92)
+	Ui.speakable(top_el, element["label"])
+	top_center.add_child(top_el)
 
 	var arena := Control.new()
 	arena.custom_minimum_size = Vector2(0, 230)
@@ -742,6 +794,7 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 		on_mistake.call()
 		(st["hint"] as Label).visible = true
 		Ui.say("ليس هنا، حاولي مرة أخرى")
+		_hint(st["cups"][1], [])
 		b.modulate = Color(1.0, 0.82, 0.82)
 		_later(b, 0.35, func() -> void:
 			if is_instance_valid(b):
@@ -783,7 +836,9 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 
 	var root := _column(8)
 	var prompt_text := "انقري كل البالونات" if is_balloon else "انقري كل فقاعات %s" % element["label"]
-	root.add_child(Ui.label(prompt_text, 24))
+	var prompt := Ui.label(prompt_text, 24)
+	root.add_child(prompt)
+	Ui.speakable(prompt, prompt_text)
 	var counter := Ui.label("0 / 5", 30, world_color)
 	root.add_child(counter)
 
@@ -794,7 +849,7 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 	root.add_child(box)
 
 	var rng := RandomNumberGenerator.new()
-	rng.seed = int(element["id"]) * 71 + 21
+	rng.randomize()
 	var entries: Array = []
 	var popped := [0]
 
@@ -1048,6 +1103,7 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 	var root := _column(12)
 	var prompt := Ui.label("كم عددهم؟", 24)
 	root.add_child(prompt)
+	Ui.speakable(prompt, "كم عددهم؟")
 
 	var rows_box := VBoxContainer.new()
 	rows_box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1060,6 +1116,7 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 	var tapped: Array = []
 	var show_options_box: Array = []
 	var all_done := [false]
+	var correct_opts: Array = []
 
 	for row_start in range(0, count_n, 5):
 		var row := HBoxContainer.new()
@@ -1151,11 +1208,11 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 		if k != count_n:
 			pool.append(k)
 	var rng_w := RandomNumberGenerator.new()
-	rng_w.seed = count_n * 31 + 5
+	rng_w.randomize()
 	var wrong_one: int = int(pool[rng_w.randi_range(0, pool.size() - 1)])
 	var opts: Array = [count_n, wrong_one]
 	var rng_o := RandomNumberGenerator.new()
-	rng_o.seed = count_n * 13 + 2
+	rng_o.randomize()
 	if rng_o.randi_range(0, 1) == 1:
 		opts = [wrong_one, count_n]
 
@@ -1177,6 +1234,8 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 			ob.add_theme_stylebox_override("pressed", Ui.flat(Color("F6F0E8"), 22))
 			ob.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 			_center_in(ob, Ui.label(str(val), 46, Ui.INK_SOFT))
+			if val == count_n:
+				correct_opts.append(ob)
 			var opt_answered := [false]
 			# نقطة اللمس الفعلية على الشاشة — منها تنطلق القصاصات
 			var press_at := [Vector2(-1.0, -1.0)]
@@ -1205,6 +1264,10 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 					on_mistake.call()
 					wrong_label.visible = true
 					_mark_wrong_flash(ob)
+					var co: Control = null
+					if correct_opts.size() > 0:
+						co = correct_opts[0]
+					_hint(co, [])
 			)
 			options_row.add_child(ob)
 	show_options_box.append(show_options)
