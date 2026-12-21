@@ -49,14 +49,14 @@ var _sequence: Array = []
 var _map_scroll := 0
 var _map_opened := false
 var _session_start := 0
-var _unlock_all := false
+var _unlock_count := -1
 
 
 func _ready() -> void:
 	_progress.load("user://progress.cfg")
 	Ui.speech_volume = int(_progress.get_value("settings", "speech", 90))
 	Ui.sfx_volume = clampf(float(_progress.get_value("settings", "sfx", 100)) / 100.0, 0.0, 1.0)
-	_unlock_all = bool(_progress.get_value("debug", "unlock_all", false))
+	_unlock_count = int(_progress.get_value("debug", "unlock_count", -1))
 	_session_start = Time.get_ticks_msec()
 	_show_map()
 
@@ -132,6 +132,8 @@ func _resume_index(world_id: int, level_no: int) -> int:
 func _current_level_index(count: int) -> int:
 	for i in count:
 		if _stars_for(_world, i + 1) == 0:
+			if _unlock_count >= 0 and i >= _unlock_count:
+				return -1
 			return i
 	return -1
 
@@ -303,7 +305,9 @@ func _show_map() -> void:
 	for i in elements.size():
 		var el: Dictionary = elements[i]
 		var done := _stars_for(_world, i + 1) > 0
-		var unlocked := i == 0 or _stars_for(_world, i) > 0 or _unlock_all
+		var unlocked := i == 0 or _stars_for(_world, i) > 0
+		if _unlock_count >= 0:
+			unlocked = i < _unlock_count
 		var playable := unlocked and not done
 		var b := _map_node(el, unlocked, world_color, done)
 		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -794,6 +798,7 @@ func _show_settings() -> void:
 	var inner := VBoxContainer.new()
 	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inner.add_theme_constant_override("separation", 12)
+	inner.mouse_filter = Control.MOUSE_FILTER_PASS
 	scroll.add_child(inner)
 
 	# ---- الصوت: النطق والمؤثرات منفصلان ----
@@ -850,7 +855,18 @@ func _show_settings() -> void:
 	copy_row.add_child(restore)
 	restore.pressed.connect(_import_progress)
 
+	# الأزرار داخل القائمة تمرّر السحب إلى التمرير مع بقاء النقر يعمل
+	_pass_drags(inner)
+
 	_set_screen(root)
+
+
+## يجعل كل الأزرار داخل صفحة قابلة للتمرير: النقر يعمل، والسحب يمرّ للتمرير
+func _pass_drags(node: Node) -> void:
+	if node is BaseButton:
+		(node as Control).mouse_filter = Control.MOUSE_FILTER_PASS
+	for c in node.get_children():
+		_pass_drags(c)
 
 
 func _section_title(text: String) -> Control:
@@ -895,9 +911,11 @@ func _game_settings(box: VBoxContainer) -> void:
 		var id: String = order[i]
 		var row := PanelContainer.new()
 		row.add_theme_stylebox_override("panel", Ui.flat(Color.WHITE, 18, 2, Ui.LINE))
+		row.mouse_filter = Control.MOUSE_FILTER_PASS
 		box.add_child(row)
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 8)
+		h.mouse_filter = Control.MOUSE_FILTER_PASS
 		row.add_child(h)
 		var handle := DrawnIcon.new("drag", Ui.INK_SOFT, 20.0)
 		handle.custom_minimum_size = Vector2(28, 40)
@@ -911,8 +929,8 @@ func _game_settings(box: VBoxContainer) -> void:
 		preview.custom_minimum_size = Vector2(40, 34)
 		h.add_child(preview)
 		preview.pressed.connect(func() -> void: _preview_game(id))
-		var check := CheckButton.new()
-		check.button_pressed = _game_enabled(id)
+		var check := Ui.Switch.new()
+		check.set_on(_game_enabled(id))
 		h.add_child(check)
 		check.toggled.connect(func(on: bool) -> void: _set_game_enabled(id, on))
 		rows.append({"node": row, "id": id})
@@ -971,44 +989,82 @@ func _move_game(from: int, to: int) -> void:
 
 
 func _level_settings(box: VBoxContainer) -> void:
-	var elements := Content.elements_for(_world)
-	var unlock_row := HBoxContainer.new()
-	unlock_row.add_theme_constant_override("separation", 8)
-	box.add_child(unlock_row)
-	var unlock := CheckButton.new()
-	unlock.button_pressed = _unlock_all
-	unlock_row.add_child(unlock)
-	var unlock_label := Ui.label("فتح كل المستويات مؤقتًا", 16)
-	unlock_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	unlock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	unlock_row.add_child(unlock_label)
-	unlock.toggled.connect(func(on: bool) -> void:
-		_unlock_all = on
-		_progress.set_value("debug", "unlock_all", on)
-		_progress.save("user://progress.cfg")
-	)
-	var reset_unlock := Ui.button("إعادة ضبط الفتح", Color("EFE8DE"), Ui.INK_SOFT, 14)
-	unlock_row.add_child(reset_unlock)
-	reset_unlock.pressed.connect(func() -> void:
-		_unlock_all = false
-		_progress.set_value("debug", "unlock_all", false)
-		_progress.save("user://progress.cfg")
-		_show_settings()
-	)
+	var total := Content.elements_for(_world).size()
+	var opened := _effective_unlock_count()
+	var info := Ui.label("المفتوح: %d من %d" % [opened, total], 16, Ui.INK)
+	box.add_child(info)
 
-	for i in elements.size():
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		box.add_child(row)
-		var done := _stars_for(_world, i + 1) > 0
-		var level_title := Ui.label("%d. %s" % [i + 1, elements[i]["label"]], 16, Ui.SKY if done else Ui.INK_SOFT)
-		level_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		level_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		row.add_child(level_title)
-		var reset := Ui.button("إعادة ضبط", Color("EFE8DE"), Ui.INK_SOFT, 14)
-		reset.custom_minimum_size = Vector2(96, 34)
-		row.add_child(reset)
-		reset.pressed.connect(func() -> void: _reset_level(i))
+	# تحكم دقيق: -عالم -5 -1 +1 +5 +عالم
+	var steps := HBoxContainer.new()
+	steps.add_theme_constant_override("separation", 4)
+	steps.mouse_filter = Control.MOUSE_FILTER_PASS
+	box.add_child(steps)
+	for delta in [-total, -5, -1, 1, 5, total]:
+		var d: int = delta
+		var text := ("+%d" % d) if d > 0 else str(d)
+		if absi(d) == total:
+			text = ("+" if d > 0 else "-") + "عالم"
+		var step := _mini_button(text)
+		step.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		steps.add_child(step)
+		step.pressed.connect(func() -> void: _set_unlock_count(opened + d))
+
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	actions.mouse_filter = Control.MOUSE_FILTER_PASS
+	box.add_child(actions)
+	var open_all := Ui.button("فتح كل المستويات", Ui.SKY, Color.WHITE, 15)
+	open_all.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(open_all)
+	open_all.pressed.connect(func() -> void: _set_unlock_count(total))
+	var reset_all := Ui.button("إعادة ضبط كل المستويات", Ui.CORAL, Color.WHITE, 15)
+	reset_all.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(reset_all)
+	reset_all.pressed.connect(_reset_all_levels)
+
+
+func _mini_button(text: String) -> Button:
+	var b := Ui.button(text, Color("EFE8DE"), Ui.INK_SOFT, 13)
+	for key in ["normal", "hover", "pressed"]:
+		var sb := Ui.flat(Color("EFE8DE") if key == "normal" else Color("E5DCD0"), 12)
+		sb.content_margin_left = 4
+		sb.content_margin_right = 4
+		sb.content_margin_top = 6
+		sb.content_margin_bottom = 6
+		b.add_theme_stylebox_override(key, sb)
+	return b
+
+
+## عدد المستويات المفتوحة فعليًا (تجاوز الاختبار أو التقدّم الطبيعي)
+func _effective_unlock_count() -> int:
+	var total := Content.elements_for(_world).size()
+	if _unlock_count >= 0:
+		return clampi(_unlock_count, 0, total)
+	var n := 0
+	while n < total and _stars_for(_world, n + 1) > 0:
+		n += 1
+	return n
+
+
+func _set_unlock_count(n: int) -> void:
+	var total := Content.elements_for(_world).size()
+	_unlock_count = clampi(n, 0, total)
+	_progress.set_value("debug", "unlock_count", _unlock_count)
+	_progress.save("user://progress.cfg")
+	_show_settings()
+
+
+## إعادة ضبط تقدّم المستويات كلها (يبقي الإعدادات والإحصاءات)
+func _reset_all_levels() -> void:
+	for w in range(1, Content.WORLDS.size() + 1):
+		for l in range(1, Content.elements_for(w).size() + 1):
+			_progress.set_value("stars", "w%d_l%d" % [w, l], 0)
+	_progress.erase_section("resume")
+	_unlock_count = -1
+	_progress.set_value("debug", "unlock_count", -1)
+	_progress.erase_section_key("debug", "unlock_all")
+	_progress.save("user://progress.cfg")
+	_show_settings()
 
 
 func _reset_level(index: int, refresh: bool = true) -> void:

@@ -14,6 +14,55 @@ const SKY := Color("6FA8DC")
 const LILAC := Color("B07CC6")
 const LINE := Color("EFE8DE")
 
+
+## مفتاح تشغيل/إيقاف مرسوم: مسار يتلوّن ودائرة تنزلق بحركة قصيرة
+class Switch extends Button:
+	var on_color := Color("6FBF8B")
+	var off_color := Color("DED7CD")
+	var _x := 0.0
+	var _silent := false
+
+	func _init() -> void:
+		toggle_mode = true
+		focus_mode = Control.FOCUS_NONE
+		custom_minimum_size = Vector2(54, 32)
+		mouse_filter = Control.MOUSE_FILTER_PASS
+		for key in ["normal", "hover", "pressed", "focus", "disabled"]:
+			add_theme_stylebox_override(key, StyleBoxEmpty.new())
+		toggled.connect(_animate)
+		resized.connect(queue_redraw)
+
+	func set_on(on: bool) -> void:
+		_silent = true
+		button_pressed = on
+		_silent = false
+		_x = 1.0 if on else 0.0
+		queue_redraw()
+
+	func _animate(on: bool) -> void:
+		if _silent:
+			return
+		var tw := create_tween()
+		tw.tween_method(_set_x, _x, 1.0 if on else 0.0, 0.18).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+	func _set_x(v: float) -> void:
+		_x = v
+		queue_redraw()
+
+	func _draw() -> void:
+		var h := minf(size.y * 0.62, size.x * 0.6)
+		var w := size.x - 8.0
+		if w <= h or h <= 4.0:
+			return
+		var r := h * 0.5
+		var rect := Rect2(Vector2(4.0, (size.y - h) * 0.5), Vector2(w, h))
+		var col := off_color.lerp(on_color, _x)
+		draw_style_box(Ui.flat(col, int(r)), rect)
+		var kr := r - 3.0
+		var kx := rect.position.x + r + _x * (w - h)
+		draw_circle(Vector2(kx + 1.0, rect.position.y + r + 2.0), kr, Color(0, 0, 0, 0.10))
+		draw_circle(Vector2(kx, rect.position.y + r), kr, Color.WHITE)
+
 static var _font: Font = null
 static var _utterance := 0
 static var speech_volume := 90
