@@ -3,9 +3,8 @@ extends Control
 ## الواجهة الكاملة: خريطة متعرّجة للمستويات، شاشة المستوى، والاحتفال.
 ## القياسات بوحدات ≈ dp (الشاشة 360×640).
 
-const GAME_SEQUENCE := ["scene", "choose", "drag", "complete", "balloons", "bubbles", "memory", "count"]
+const GAME_SEQUENCE := ["choose", "drag", "complete", "balloons", "bubbles", "memory", "count"]
 const GAME_TITLES := {
-	"scene": "المشهد التفاعلي",
 	"choose": "اختر الصحيح",
 	"drag": "وضعها في مكانها",
 	"complete": "أين اختفى؟",
