@@ -163,7 +163,7 @@ static func spring_buttons(root: Node) -> void:
 		spring_buttons(c)
 
 
-static func sfx(parent: Node, sound: String) -> void:
+static func sfx(parent: Node, sound: String, pitch: float = 1.0) -> void:
 	if parent == null or not parent.is_inside_tree():
 		return
 	var stream: AudioStream = load("res://assets/audio/%s.wav" % sound)
@@ -171,6 +171,7 @@ static func sfx(parent: Node, sound: String) -> void:
 		return
 	var p := AudioStreamPlayer.new()
 	p.stream = stream
+	p.pitch_scale = clampf(pitch, 0.5, 2.0)
 	parent.get_tree().root.add_child(p)
 	p.finished.connect(p.queue_free)
 	p.play()
