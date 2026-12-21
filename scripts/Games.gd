@@ -671,6 +671,7 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 		"prompt": prompt,
 		"hint": hint,
 		"element": element,
+		"world": world_id,
 		"slots": [0, 1, 2],
 		"shuffling": true,
 		"revealed": -1,
@@ -837,7 +838,7 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 	var fxv: Control = st.get("fx", null)
 	var eh: Control = st["element_holder"]
 	_burst(fxv, eh.get_global_rect().get_center(), element)
-	Ui.say(Content.success_line(world_id, element))
+	Ui.say(Content.success_line(int(st["world"]), element))
 	_later(b, 0.85, on_done)
 
 
