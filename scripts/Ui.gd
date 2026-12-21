@@ -123,6 +123,46 @@ static func say(text: String) -> void:
 	DisplayServer.tts_speak(text, voice, 90, 1.0, 1.0, _utterance)
 
 
+## سحق وتمدد نابض عند اللمس (spring) — يلغي أي نبضة سابقة على نفس العنصر
+static func spring(node: Control) -> void:
+	if node == null or not is_instance_valid(node) or not node.is_inside_tree():
+		return
+	var old: Tween = null
+	if node.has_meta("spring_tween"):
+		old = node.get_meta("spring_tween") as Tween
+	if old != null and old.is_valid():
+		old.kill()
+	node.pivot_offset = node.size * 0.5
+	node.scale = Vector2(1.07, 0.88)
+	var tw := node.create_tween()
+	node.set_meta("spring_tween", tw)
+	tw.tween_property(node, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+
+
+## ظهور مرتد من حجم أصغر مع تلاشٍ تدريجي — للشاشة أو البطاقة الجديدة
+static func pop_in(node: Control, secs: float = 0.32, from_scale: float = 0.5) -> void:
+	if node == null or not is_instance_valid(node) or not node.is_inside_tree():
+		return
+	node.pivot_offset = node.size * 0.5
+	node.scale = Vector2(from_scale, from_scale)
+	node.modulate.a = 0.0
+	var tw := node.create_tween()
+	tw.tween_property(node, "scale", Vector2.ONE, secs).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(node, "modulate:a", 1.0, secs * 0.6)
+
+
+## يربط كل زر في الشجرة بالنبضة عند الضغط (مرة واحدة لكل زر)
+static func spring_buttons(root: Node) -> void:
+	if root == null:
+		return
+	var b := root as Button
+	if b != null and not b.has_meta("springy"):
+		b.set_meta("springy", true)
+		b.button_down.connect(func() -> void: spring(b))
+	for c in root.get_children():
+		spring_buttons(c)
+
+
 static func sfx(parent: Node, sound: String) -> void:
 	if parent == null or not parent.is_inside_tree():
 		return

@@ -71,6 +71,7 @@ func _set_screen(node: Control) -> void:
 		_screen.queue_free()
 	_screen = node
 	add_child(node)
+	Ui.spring_buttons(node)
 
 
 func _show_map() -> void:
@@ -109,6 +110,12 @@ func _show_map() -> void:
 	map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	map.mouse_filter = Control.MOUSE_FILTER_PASS
 	scroll.add_child(map)
+
+	# ديكور حيّ خلف العناصر: شمس وغيوم وشجرة وزهور قابلة للمس
+	var scenery := Scenery.new()
+	scenery.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scenery.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map.add_child(scenery)
 
 	var path := PathLine.new()
 	path.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -173,6 +180,11 @@ func _show_map() -> void:
 			if t.pressed:
 				press_node[0] = node_at.call(t.position)
 				moved[0] = 0.0
+				if press_node[0] >= 0:
+					var nb: Button = nodes[press_node[0]]["button"]
+					Ui.spring(nb)
+				else:
+					scenery.react(scenery.hit_test(t.position))
 			else:
 				var released_on: int = node_at.call(t.position)
 				if moved[0] < 12.0 and press_node[0] >= 0 and released_on == press_node[0]:
@@ -333,6 +345,8 @@ func _build_game() -> void:
 	var game := Games.make(game_id, _world, _element, _on_game_done, _on_mistake, _fx)
 	game.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_game_area.add_child(game)
+	Ui.spring_buttons(game)
+	Ui.pop_in.call_deferred(game, 0.3, 0.7)
 	_refresh_top()
 
 
@@ -392,3 +406,5 @@ func _show_celebration(stars: int) -> void:
 		_show_map()
 	)
 	add_child(overlay)
+	Ui.spring_buttons(overlay)
+	Ui.pop_in.call_deferred(center, 0.4, 0.66)
