@@ -70,3 +70,13 @@ func _draw() -> void:
 			var q3 := c + Vector2(s * 0.28, -s * 0.12)
 			draw_line(q1, q2, color, maxf(2.0, s * 0.12), true)
 			draw_line(q2, q3, color, maxf(2.0, s * 0.12), true)
+		"arrow":
+			draw_line(c + Vector2(-s * 0.30, 0.0), c + Vector2(s * 0.24, 0.0), color, maxf(2.0, s * 0.1), true)
+			draw_line(c + Vector2(s * 0.24, 0.0), c + Vector2(s * 0.02, -s * 0.2), color, maxf(2.0, s * 0.1), true)
+			draw_line(c + Vector2(s * 0.24, 0.0), c + Vector2(s * 0.02, s * 0.2), color, maxf(2.0, s * 0.1), true)
+		"play":
+			draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-s * 0.16, -s * 0.26),
+				c + Vector2(-s * 0.16, s * 0.26),
+				c + Vector2(s * 0.3, 0.0),
+			]), color)

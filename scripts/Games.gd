@@ -754,7 +754,7 @@ static func _shell_run(st: Dictionary) -> void:
 	if not is_instance_valid(arena):
 		return
 	var scene_tree := arena.get_tree()
-	await scene_tree.create_timer(1.3).timeout
+	await scene_tree.create_timer(1.3, false).timeout
 	if not is_instance_valid(arena):
 		return
 
@@ -777,7 +777,7 @@ static func _shell_run(st: Dictionary) -> void:
 	lift.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	lift.tween_property(cup1, "position", Vector2(cup1.position.x, -118.0), 0.45)
 	lift.parallel().tween_property(cup1, "rotation", deg_to_rad(-8.0), 0.45)
-	await scene_tree.create_timer(1.1).timeout
+	await scene_tree.create_timer(1.1, false).timeout
 	if not is_instance_valid(arena):
 		return
 
@@ -795,7 +795,7 @@ static func _shell_run(st: Dictionary) -> void:
 		slots[a] = slots[b]
 		slots[b] = tmp
 		slide.call(0.40)
-		await scene_tree.create_timer(0.58).timeout
+		await scene_tree.create_timer(0.58, false).timeout
 		if not is_instance_valid(arena):
 			return
 	st["shuffling"] = false
@@ -1024,6 +1024,7 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 	var busy: Array = [true]
 	var bgs: Array = []
 	var centers: Array = []
+	var card_buttons: Array = []
 
 	var render := func(i: int) -> void:
 		var is_face: bool = bool(preview[0]) or bool(flipped[i]) or bool(matched[i])
@@ -1060,6 +1061,7 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 		grid.add_child(b)
 		bgs.append(bg)
 		centers.append(center)
+		card_buttons.append(b)
 
 		var idx := ci
 		b.pressed.connect(func() -> void:
@@ -1099,6 +1101,13 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 						render.call(a)
 						render.call(c)
 						busy[0] = false
+						# تلميح لطيف: وميض على موقع زوج البطاقة الأولى
+						var mate := -1
+						for k in 4:
+							if k != a and int(cards[k]["id"]) == int(cards[a]["id"]):
+								mate = k
+						if mate >= 0:
+							_hint(card_buttons[mate], [])
 						on_mistake.call()
 				)
 		)

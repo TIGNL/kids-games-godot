@@ -70,22 +70,53 @@ var _folded := true
 var _world_offsets: Array = []
 var _open_sections: Dictionary = {}
 var _pin_layer: Control = null
+var _in_settings := false
+var _preview_layer: Control = null
+var _settings_scroll := 0
 var _session_stamp := ""
 var _session_secs := 0
 var _session_games := 0
 
 
 func _ready() -> void:
-	_progress.load("user://progress.cfg")
+	_load_progress()
+	_apply_settings()
+	_session_stamp = Time.get_datetime_string_from_system(false, true)
+	_session_start = Time.get_ticks_msec()
+	_show_map()
+
+
+## يحمّل التقدّم، وإن تلف الملف الأساسي يعود إلى النسخة الاحتياطية
+func _load_progress() -> void:
+	var err := _progress.load("user://progress.cfg")
+	if err != OK and FileAccess.file_exists("user://progress.cfg.bak"):
+		_progress = ConfigFile.new()
+		_progress.load("user://progress.cfg.bak")
+
+
+## يحفظ مع نسخة أمان من آخر ملف سليم
+func _save_progress() -> void:
+	var path := "user://progress.cfg"
+	if FileAccess.file_exists(path):
+		var src := FileAccess.open(path, FileAccess.READ)
+		var dst := FileAccess.open(path + ".bak", FileAccess.WRITE)
+		if src != null and dst != null:
+			dst.store_buffer(src.get_buffer(src.get_length()))
+		if src != null:
+			src.close()
+		if dst != null:
+			dst.close()
+	_progress.save(path)
+
+
+## يطبق الإعدادات المحفوظة على الجلسة (بعد التحميل أو الاستيراد)
+func _apply_settings() -> void:
 	Ui.speech_volume = int(_progress.get_value("settings", "speech", 90))
 	Ui.sfx_volume = clampf(float(_progress.get_value("settings", "sfx", 100)) / 100.0, 0.0, 1.0)
 	Ui.speech_rate = clampf(float(_progress.get_value("settings", "rate", 100)) / 100.0, 0.5, 2.0)
 	Ui.child_name = str(_progress.get_value("child", "name", ""))
 	_unlock_count = int(_progress.get_value("debug", "unlock_count", -1))
 	_folded = bool(_progress.get_value("ui", "folded", true))
-	_session_stamp = Time.get_datetime_string_from_system(false, true)
-	_session_start = Time.get_ticks_msec()
-	_show_map()
 
 
 ## يضيف وقت هذه الجلسة إلى الإحصاءات حتى يراها الوالدان في الملخص
@@ -104,7 +135,7 @@ func _bank_time() -> void:
 		keys.sort()
 		for i in range(keys.size() - 12):
 			_progress.erase_section_key("sessions", keys[i])
-	_progress.save("user://progress.cfg")
+	_save_progress()
 
 
 ## أي لمسة جديدة تقطع النطق السابق، وزر الرجوع يفتح الإيقاف بدل الخروج المفاجئ
@@ -121,11 +152,17 @@ func _input(event: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_on_back()
+	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_bank_time()
+		Ui.stop_speech()
 
 
 func _on_back() -> void:
 	if _pin_layer != null and is_instance_valid(_pin_layer):
 		_finish_pin()
+		return
+	if _preview_layer != null and is_instance_valid(_preview_layer):
+		_close_preview()
 		return
 	if _celebration != null and is_instance_valid(_celebration):
 		_celebration.queue_free()
@@ -134,6 +171,9 @@ func _on_back() -> void:
 		return
 	if _pause_layer != null and is_instance_valid(_pause_layer):
 		_close_pause()
+		return
+	if _in_settings:
+		_show_map()
 		return
 	if _in_level:
 		_show_pause()
@@ -151,14 +191,14 @@ func _save_stars(world_id: int, level_no: int, stars: int) -> void:
 	var key := "w%d_l%d" % [world_id, level_no]
 	if stars > int(_progress.get_value("stars", key, 0)):
 		_progress.set_value("stars", key, stars)
-		_progress.save("user://progress.cfg")
+		_save_progress()
 
 
 ## يحفظ موضع اللعبة داخل المستوى حتى تُكمل من حيث توقفت
 func _save_resume(index: int) -> void:
 	_progress.set_value("resume", "w%d_l%d" % [_world, _level + 1], index)
 	_progress.set_value("resume", "last", "w%d_l%d" % [_world, _level + 1])
-	_progress.save("user://progress.cfg")
+	_save_progress()
 
 
 func _resume_index(world_id: int, level_no: int) -> int:
@@ -207,7 +247,7 @@ func _current_target() -> Vector2i:
 func _set_folded(v: bool) -> void:
 	_folded = v
 	_progress.set_value("ui", "folded", v)
-	_progress.save("user://progress.cfg")
+	_save_progress()
 	_show_map()
 
 
@@ -265,6 +305,7 @@ func _show_map() -> void:
 	_bank_time()
 	Ui.trace("map")
 	_in_level = false
+	_in_settings = false
 	_close_pause()
 	if _celebration != null and is_instance_valid(_celebration):
 		_celebration.queue_free()
@@ -387,7 +428,9 @@ func _show_map() -> void:
 	ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if target.x >= 1:
 		ring.ring_color = Content.world_color(Content.world_of(target.x))
-		ring.frac = float(_resume_index(target.x, target.y + 1)) / maxf(1.0, float(_game_sequence().size()))
+		var rsize := maxi(1, _game_sequence().size())
+		var rdone := clampi(_resume_index(target.x, target.y + 1), 0, rsize)
+		ring.frac = float(rdone) / float(rsize)
 	map.add_child(ring)
 
 	# رؤوس العوالم: عنوان وشريط تقدّم صغير لكل عالم
@@ -398,7 +441,7 @@ func _show_map() -> void:
 		hb.add_theme_constant_override("separation", 8)
 		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		map.add_child(hb)
-		hb.add_child(Ui.label(str(Content.world_of(w)["title"]), 22, wc))
+		hb.add_child(Ui.label(str(Content.world_of(w)["title"]), 22, Content.world_ink(Content.world_of(w))))
 		var wbar := Control.new()
 		wbar.custom_minimum_size = Vector2(0, 8)
 		wbar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -500,9 +543,9 @@ func _show_map() -> void:
 				pts.append(Vector2(cx + off, py + NODE_SIZE * 0.5))
 				if bool(item["current"]):
 					cur_py[0] = py
-					_pulse_loop(b)
 					ring.position = Vector2(px - 8.0, py - 8.0)
 					ring.size = Vector2(NODE_SIZE + 16.0, NODE_SIZE + 16.0)
+					_pulse_loop(ring)
 					ring.queue_redraw()
 				y += NODE_STEP
 		path.points = pts
@@ -545,6 +588,8 @@ func _show_map() -> void:
 					var item: Dictionary = nodes[press_node[0]]
 					if bool(item["unlocked"]):
 						_start_level(int(item["world"]), int(item["level"]))
+					elif _stars_for(int(item["world"]), int(item["level"]) + 1) > 0:
+						Ui.sfx(self, "pop")
 				press_node[0] = -1
 		elif ev is InputEventScreenDrag:
 			moved[0] += (ev as InputEventScreenDrag).relative.length()
@@ -553,7 +598,7 @@ func _show_map() -> void:
 	# زر سفلي مثبّت: يكمل المستوى الحالي من حيث توقفت
 	if target.x >= 1:
 		var cur_el: Dictionary = Content.elements_for(target.x)[target.y]
-		var resume := Ui.button("أكمل: %s" % cur_el["label"], Content.world_color(Content.world_of(target.x)), Color.WHITE, 20)
+		var resume := Ui.button("أكمل: %s" % cur_el["label"], Content.world_color(Content.world_of(target.x)), Content.world_on(Content.world_of(target.x)), 20)
 		resume.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 		resume.offset_left = -110
 		resume.offset_right = 110
@@ -680,6 +725,7 @@ func _build_level_screen() -> void:
 
 	_title_label = Ui.label("", 22, Ui.INK_SOFT)
 	col.add_child(_title_label)
+	Ui.speakable_live(_title_label, func() -> String: return _title_label.text)
 
 	_game_area = Control.new()
 	_game_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -725,6 +771,8 @@ func _build_game() -> void:
 		return
 	var game_id: String = _sequence[_game_index]
 	_title_label.text = GAME_TITLES[game_id]
+	if _stars_for(_world, _level + 1) == 0:
+		_save_resume(_game_index)
 	if _fx != null and not is_instance_valid(_fx):
 		_fx = null
 	var game := Games.make(game_id, _world, _element, _on_game_done, _on_mistake, _fx)
@@ -741,7 +789,7 @@ func _on_game_done() -> void:
 	_session_games += 1
 	Ui.trace("game done -> %d" % _game_index)
 	_progress.set_value("stats", "games", int(_progress.get_value("stats", "games", 0)) + 1)
-	_progress.save("user://progress.cfg")
+	_save_progress()
 	if _game_index < _sequence.size():
 		_save_resume(_game_index)
 	_praise_word()
@@ -756,7 +804,7 @@ func _praise_word() -> void:
 	holder.set_anchors_preset(Control.PRESET_FULL_RECT)
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fx.add_child(holder)
-	var l := Ui.label(Ui.praise(), 34, Content.world_color(Content.world_of(_world)))
+	var l := Ui.label(Ui.praise(), 34, Content.world_ink(Content.world_of(_world)))
 	holder.add_child(l)
 	Ui.pop_in.call_deferred(l, 0.3, 0.55)
 	var tw := l.create_tween()
@@ -771,7 +819,7 @@ func _on_mistake() -> void:
 	_progress.set_value("stats", "mistakes", int(_progress.get_value("stats", "mistakes", 0)) + 1)
 	var key := "w%d_e%d" % [_world, int(_element.get("id", 0))]
 	_progress.set_value("mixups", key, int(_progress.get_value("mixups", key, 0)) + 1)
-	_progress.save("user://progress.cfg")
+	_save_progress()
 
 
 # ============ الاحتفال ============
@@ -783,7 +831,7 @@ func _finish_level() -> void:
 			big = false
 	_save_stars(_world, _level + 1, 1)
 	_progress.erase_section_key("resume", "w%d_l%d" % [_world, _level + 1])
-	_progress.save("user://progress.cfg")
+	_save_progress()
 	Ui.sfx(self, "fanfare")
 	Ui.say(Ui.praise())
 	_show_celebration(big)
@@ -813,18 +861,20 @@ func _show_celebration(big: bool = false) -> void:
 	var cheer := "أحسنتِ!"
 	if Ui.child_name != "":
 		cheer = "أحسنتِ يا %s!" % Ui.child_name
-	col.add_child(Ui.label(cheer if not big else "أكملتِ عالم %s!" % world["title"], 42 if not big else 34, world_color))
+	col.add_child(Ui.label(cheer if not big else "أكملتِ عالم %s!" % world["title"], 42 if not big else 34, Content.world_ink(world)))
 	col.add_child(DrawnIcon.new("star", Ui.SUN, 64.0 if not big else 76.0))
 	if big:
-		var strip := HBoxContainer.new()
-		strip.alignment = BoxContainer.ALIGNMENT_CENTER
-		strip.add_theme_constant_override("separation", 6)
+		var strip := GridContainer.new()
+		strip.columns = 6
+		strip.add_theme_constant_override("h_separation", 4)
+		strip.add_theme_constant_override("v_separation", 4)
+		strip.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		for el in Content.elements_for(_world):
-			strip.add_child(Ui.element_view(el, 26))
+			strip.add_child(Ui.element_view(el, 24))
 		col.add_child(strip)
 
-	var more := Ui.button("متابعة", world_color, Color.WHITE, 26)
+	var more := Ui.button("متابعة", world_color, Content.world_on(world), 26)
 	more.custom_minimum_size = Vector2(190, 54)
 	more.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	col.add_child(more)
@@ -845,6 +895,13 @@ func _show_celebration(big: bool = false) -> void:
 	fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(fx)
 	fx.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# لمسة في أي مكان تعيد القصاصات
+	overlay.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed:
+			_confetti(fx, (ev as InputEventScreenTouch).position)
+		elif ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed:
+			_confetti(fx, (ev as InputEventMouseButton).position)
+	)
 	get_tree().create_timer(0.3).timeout.connect(func() -> void: _confetti(fx, Vector2(180.0, 230.0)))
 	if big:
 		get_tree().create_timer(0.7).timeout.connect(func() -> void: _confetti(fx, Vector2(90.0, 260.0)))
@@ -871,8 +928,11 @@ func _show_pause() -> void:
 	if _pause_layer != null and is_instance_valid(_pause_layer):
 		return
 	Ui.trace("pause")
+	Ui.stop_speech()
+	get_tree().paused = true
 	var overlay := Control.new()
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.process_mode = Node.PROCESS_MODE_ALWAYS
 	var dim := ColorRect.new()
 	dim.color = Color(0.24, 0.22, 0.2, 0.35)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -925,12 +985,14 @@ func _close_pause() -> void:
 		Ui.trace("pause closed")
 		_pause_layer.queue_free()
 	_pause_layer = null
+	get_tree().paused = false
 
 
 # ============ الإعدادات (للوالدين) ============
 
 func _show_settings() -> void:
 	_in_level = false
+	_in_settings = true
 	_bank_time()
 	Ui.trace("settings")
 	var root := Control.new()
@@ -952,13 +1014,18 @@ func _show_settings() -> void:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 8)
 	col.add_child(top)
-	var back := Ui.button("→", Color.WHITE, Ui.INK_SOFT, 22)
+	var back := Ui.button("", Color.WHITE, Ui.INK_SOFT, 22)
 	back.custom_minimum_size = Vector2(44, 44)
 	back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	back.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 22))
 	back.add_theme_stylebox_override("hover", Ui.flat(Color("F5EFE6"), 22))
 	back.add_theme_stylebox_override("pressed", Ui.flat(Color("EFE8DE"), 22))
 	top.add_child(back)
+	var back_center := CenterContainer.new()
+	back_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	back_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	back.add_child(back_center)
+	back_center.add_child(DrawnIcon.new("arrow", Ui.INK_SOFT, 18.0))
 	back.pressed.connect(_show_map)
 	var title := Ui.label("الإعدادات", 24)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -969,7 +1036,16 @@ func _show_settings() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll.follow_focus = true
 	col.add_child(scroll)
+	# يحفظ موضع التمرير عند إعادة بناء الصفحة ويعيده
+	scroll.get_v_scroll_bar().value_changed.connect(func(v: float) -> void: _settings_scroll = int(v))
+	var restored := [false]
+	scroll.resized.connect(func() -> void:
+		if not restored[0]:
+			restored[0] = true
+			scroll.scroll_vertical = _settings_scroll
+	)
 	var inner := VBoxContainer.new()
 	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inner.add_theme_constant_override("separation", 10)
@@ -1083,7 +1159,7 @@ func _slider_row(title: String, value: float, cb: Callable, minv: float = 0.0, m
 
 func _save_setting(key: String, value: Variant) -> void:
 	_progress.set_value("settings", key, value)
-	_progress.save("user://progress.cfg")
+	_save_progress()
 
 
 func _game_settings(box: VBoxContainer) -> void:
@@ -1107,9 +1183,14 @@ func _game_settings(box: VBoxContainer) -> void:
 		game_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		game_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		h.add_child(game_name)
-		var preview := Ui.button("▶", Color("EFE8DE"), Ui.INK_SOFT, 14)
+		var preview := Ui.button("", Color("EFE8DE"), Ui.INK_SOFT, 14)
 		preview.custom_minimum_size = Vector2(40, 34)
 		h.add_child(preview)
+		var preview_center := CenterContainer.new()
+		preview_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+		preview_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		preview.add_child(preview_center)
+		preview_center.add_child(DrawnIcon.new("play", Ui.INK_SOFT, 12.0))
 		preview.pressed.connect(func() -> void: _preview_game(id))
 		var check := Ui.Switch.new()
 		check.set_on(_game_enabled(id))
@@ -1156,7 +1237,7 @@ func _set_game_enabled(id: String, on: bool) -> void:
 	for x in off:
 		parts.append(str(x))
 	_progress.set_value("games", "off", ",".join(parts))
-	_progress.save("user://progress.cfg")
+	_save_progress()
 
 
 func _move_game(from: int, to: int) -> void:
@@ -1168,7 +1249,7 @@ func _move_game(from: int, to: int) -> void:
 	for x in order:
 		parts.append(str(x))
 	_progress.set_value("games", "order", ",".join(parts))
-	_progress.save("user://progress.cfg")
+	_save_progress()
 
 
 func _level_settings(box: VBoxContainer) -> void:
@@ -1183,9 +1264,9 @@ func _level_settings(box: VBoxContainer) -> void:
 	box.add_child(steps)
 	for delta in [-total, -5, -1, 1, 5, total]:
 		var d: int = delta
-		var text := ("+%d" % d) if d > 0 else str(d)
+		var text := ("\u200E+%d" % d) if d > 0 else ("\u200E%d" % d)
 		if absi(d) == total:
-			text = ("+" if d > 0 else "-") + "عالم"
+			text = "\u200E" + ("+" if d > 0 else "-") + "عالم"
 		var next := opened + d
 		if absi(d) == total:
 			next = _world_step(opened, 1 if d > 0 else -1)
@@ -1256,7 +1337,7 @@ func _set_unlock_count(n: int) -> void:
 	var total := Content.elements_for(_world).size()
 	_unlock_count = clampi(n, 0, total)
 	_progress.set_value("debug", "unlock_count", _unlock_count)
-	_progress.save("user://progress.cfg")
+	_save_progress()
 	_show_settings()
 
 
@@ -1269,14 +1350,14 @@ func _reset_all_levels() -> void:
 	_unlock_count = -1
 	_progress.set_value("debug", "unlock_count", -1)
 	_progress.erase_section_key("debug", "unlock_all")
-	_progress.save("user://progress.cfg")
+	_save_progress()
 	_show_settings()
 
 
 func _reset_level(index: int, refresh: bool = true) -> void:
 	_progress.set_value("stars", "w%d_l%d" % [_world, index + 1], 0)
 	_progress.erase_section_key("resume", "w%d_l%d" % [_world, index + 1])
-	_progress.save("user://progress.cfg")
+	_save_progress()
 	if refresh:
 		_show_settings()
 
@@ -1300,13 +1381,18 @@ func _preview_game(game_id: String) -> void:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 8)
 	col.add_child(top)
-	var close := Ui.button("→", Color.WHITE, Ui.INK_SOFT, 20)
+	var close := Ui.button("", Color.WHITE, Ui.INK_SOFT, 20)
 	close.custom_minimum_size = Vector2(44, 44)
 	close.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 22))
 	close.add_theme_stylebox_override("hover", Ui.flat(Color("F5EFE6"), 22))
 	close.add_theme_stylebox_override("pressed", Ui.flat(Color("EFE8DE"), 22))
 	top.add_child(close)
-	close.pressed.connect(overlay.queue_free)
+	var close_center := CenterContainer.new()
+	close_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	close_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	close.add_child(close_center)
+	close_center.add_child(DrawnIcon.new("arrow", Ui.INK_SOFT, 18.0))
+	close.pressed.connect(_close_preview)
 	var t := Ui.label("معاينة: %s" % GAME_TITLES[game_id], 20, Ui.INK_SOFT)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(t)
@@ -1320,8 +1406,16 @@ func _preview_game(game_id: String) -> void:
 	var elements := Content.elements_for(_world)
 	var state := {"element": elements[randi() % elements.size()]}
 	add_child(overlay)
+	_preview_layer = overlay
 	Ui.spring_buttons(overlay)
 	_preview_build(area, game_id, state, fx)
+
+
+func _close_preview() -> void:
+	Ui.stop_speech()
+	if _preview_layer != null and is_instance_valid(_preview_layer):
+		_preview_layer.queue_free()
+	_preview_layer = null
 
 
 func _preview_build(area: Control, game_id: String, state: Dictionary, fx: Control) -> void:
@@ -1365,7 +1459,7 @@ func _progress_dict() -> Dictionary:
 func _export_progress() -> void:
 	DisplayServer.clipboard_set(JSON.stringify(_progress_dict(), "  "))
 	_progress.set_value("backup", "last_export", Time.get_datetime_string_from_system(false, true))
-	_progress.save("user://progress.cfg")
+	_save_progress()
 	Ui.sfx(self, "sparkle")
 
 
@@ -1379,10 +1473,16 @@ func _import_progress() -> void:
 		if typeof(d) != TYPE_DICTIONARY:
 			continue
 		for key in d:
-			fresh.set_value(str(section), str(key), d[key])
+			var v = d[key]
+			if not (typeof(v) in [TYPE_INT, TYPE_FLOAT, TYPE_STRING, TYPE_BOOL]):
+				continue
+			if typeof(v) == TYPE_STRING and str(v).length() > 400:
+				continue
+			fresh.set_value(str(section), str(key), v)
 	fresh.set_value("backup", "last_import", Time.get_datetime_string_from_system(false, true))
 	fresh.save("user://progress.cfg")
 	_progress = fresh
+	_apply_settings()
 	_show_settings()
 
 
@@ -1474,11 +1574,15 @@ func _parent_settings(box: VBoxContainer) -> void:
 	name_edit.add_theme_color_override("caret_color", Ui.INK)
 	name_edit.add_theme_color_override("font_placeholder_color", Color("B3ABA0"))
 	name_row.add_child(name_edit)
+	name_edit.max_length = 12
+	var save_name := func() -> void:
+		_progress.set_value("child", "name", Ui.child_name)
+		_save_progress()
 	name_edit.text_changed.connect(func(t: String) -> void:
 		Ui.child_name = t.strip_edges()
-		_progress.set_value("child", "name", Ui.child_name)
-		_progress.save("user://progress.cfg")
 	)
+	name_edit.focus_exited.connect(save_name)
+	name_edit.text_submitted.connect(func(_t: String) -> void: save_name.call())
 
 	# رمز الوالدين
 	var pin_row := HBoxContainer.new()
@@ -1490,10 +1594,17 @@ func _parent_settings(box: VBoxContainer) -> void:
 	var change_pin := Ui.button("تغيير الرمز", Color("EFE8DE"), Ui.INK_SOFT, 15)
 	pin_row.add_child(change_pin)
 	change_pin.pressed.connect(func() -> void:
+		var first := [""]
 		_pin_pad("أدخلي الرمز الجديد", func(code: String) -> bool:
-			_progress.set_value("parent", "pin", code)
-			_progress.save("user://progress.cfg")
-			Ui.say("تم تغيير الرمز")
+			first[0] = code
+			_pin_pad.call_deferred("أعيدي الرمز الجديد", func(again: String) -> bool:
+				if again != first[0]:
+					return false
+				_progress.set_value("parent", "pin", again)
+				_save_progress()
+				Ui.say("تم تغيير الرمز")
+				return true
+			)
 			return true
 		)
 	)
@@ -1564,7 +1675,7 @@ func _confirm(button: Button, action: Callable) -> void:
 func _reset_stats() -> void:
 	for section in ["stats", "mixups", "sessions"]:
 		_progress.erase_section(section)
-	_progress.save("user://progress.cfg")
+	_save_progress()
 	_show_settings()
 
 
@@ -1575,7 +1686,7 @@ func _reset_settings() -> void:
 	Ui.sfx_volume = 1.0
 	Ui.speech_rate = 1.0
 	Ui.child_name = ""
-	_progress.save("user://progress.cfg")
+	_save_progress()
 	_show_settings()
 
 
@@ -1622,6 +1733,8 @@ func _pin_pad(title: String, check: Callable) -> void:
 	col.add_theme_constant_override("separation", 12)
 	margin.add_child(col)
 	col.add_child(Ui.label(title, 20))
+	if _pin() == "1234":
+		col.add_child(Ui.label("الرمز الافتراضي: 1234", 13, Ui.INK_SOFT))
 	var dots_row := HBoxContainer.new()
 	dots_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	dots_row.add_theme_constant_override("separation", 10)
@@ -1691,6 +1804,29 @@ func _pin_pad(title: String, check: Callable) -> void:
 	cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	col.add_child(cancel)
 	cancel.pressed.connect(_finish_pin)
+	if title == "للوالدين فقط":
+		var forgot := Ui.button("نسيت الرمز؟", Color.WHITE, Ui.INK_SOFT, 13)
+		forgot.custom_minimum_size = Vector2(190, 30)
+		forgot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		col.add_child(forgot)
+		var forgot_hold := Timer.new()
+		forgot_hold.one_shot = true
+		forgot_hold.wait_time = 3.0
+		forgot.add_child(forgot_hold)
+		forgot.button_down.connect(func() -> void:
+			forgot.text = "استمري بالضغط…"
+			forgot_hold.start()
+		)
+		forgot.button_up.connect(func() -> void:
+			forgot.text = "نسيت الرمز؟"
+			forgot_hold.stop()
+		)
+		forgot_hold.timeout.connect(func() -> void:
+			_progress.set_value("parent", "pin", "1234")
+			_save_progress()
+			Ui.say("أصبح الرمز 1234")
+			_finish_pin()
+		)
 	add_child(overlay)
 	_pin_layer = overlay
 	Ui.spring_buttons(overlay)

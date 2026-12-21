@@ -241,6 +241,23 @@ static func speakable(node: Control, text: String) -> void:
 	)
 
 
+## مثل speakable لكن النص يُحدَّد وقت اللمس
+static func speakable_live(node: Control, text_of: Callable) -> void:
+	if node == null:
+		return
+	node.mouse_filter = Control.MOUSE_FILTER_STOP
+	node.gui_input.connect(func(ev: InputEvent) -> void:
+		var touched := false
+		if ev is InputEventScreenTouch:
+			touched = (ev as InputEventScreenTouch).pressed
+		elif ev is InputEventMouseButton:
+			touched = (ev as InputEventMouseButton).pressed
+		if touched:
+			say(str(text_of.call()))
+			spring(node)
+	)
+
+
 ## تقرير تشخيصي عن النطق: هل يوجد صوت عربي، وآخر المحاولات والأحداث
 static func diag_report() -> String:
 	_ensure_voices()

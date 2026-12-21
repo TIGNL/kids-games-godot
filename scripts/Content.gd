@@ -4,10 +4,10 @@ extends RefCounted
 ## كل محتوى التعلّم منقول من التطبيق الحالي (Compose) إلى Godot.
 
 const WORLDS := [
-	{"id": 1, "title": "الألوان", "subtitle": "تعلّمي الألوان", "emoji": "🎨", "color": "F06A5E"},
-	{"id": 2, "title": "الأشكال", "subtitle": "اكتشفي الأشكال", "emoji": "🔺", "color": "5B9BD5"},
-	{"id": 3, "title": "الأرقام", "subtitle": "عدّي معي", "emoji": "123", "color": "66BB6A"},
-	{"id": 4, "title": "الحروف", "subtitle": "حروفي العربية", "emoji": "أ", "color": "B07CC6"},
+	{"id": 1, "title": "الألوان", "subtitle": "تعلّمي الألوان", "emoji": "🎨", "color": "F44336"},
+	{"id": 2, "title": "الأشكال", "subtitle": "اكتشفي الأشكال", "emoji": "🔺", "color": "42A5F5"},
+	{"id": 3, "title": "الأرقام", "subtitle": "عدّي معي", "emoji": "123", "color": "FDD835"},
+	{"id": 4, "title": "الحروف", "subtitle": "حروفي العربية", "emoji": "أ", "color": "66BB6A"},
 ]
 
 const NUMBER_NAMES := [
@@ -69,6 +69,17 @@ static func world_of(world_id: int) -> Dictionary:
 
 static func world_color(world: Dictionary) -> Color:
 	return Color.html(world["color"])
+
+
+## لون العالم للنص فوق الخلفية الفاتحة (يُغمَّق الأصفر ونحوه للوضوح)
+static func world_ink(world: Dictionary) -> Color:
+	var c := world_color(world)
+	return c.darkened(0.22) if c.get_luminance() > 0.7 else c
+
+
+## لون النص فوق زر بلون العالم
+static func world_on(world: Dictionary) -> Color:
+	return Color("3E3A34") if world_color(world).get_luminance() > 0.6 else Color.WHITE
 
 
 static func elements_for(world_id: int) -> Array:
