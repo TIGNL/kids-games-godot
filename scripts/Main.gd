@@ -73,6 +73,15 @@ var _pin_layer: Control = null
 var _in_settings := false
 var _preview_layer: Control = null
 var _settings_scroll := 0
+var _map_root: Control = null
+var _map_scroll_control: ScrollContainer = null
+var _map_control: Control = null
+var _map_fold: Button = null
+var _map_ring = null
+var _map_resume: Button = null
+var _map_nodes: Array = []
+var _map_headers: Array = []
+var _map_layout := Callable()
 var _session_stamp := ""
 var _session_secs := 0
 var _session_games := 0
@@ -289,9 +298,13 @@ func _game_sequence() -> Array:
 # ============ الشاشات ============
 
 func _set_screen(node: Control) -> void:
+	if node == _screen:
+		return
 	if _screen != null:
 		remove_child(_screen)
-		_screen.queue_free()
+		# شاشة الخريطة تبقى في الذاكرة وتُعاد للاستخدام
+		if _screen != _map_root:
+			_screen.queue_free()
 	_screen = node
 	node.modulate.a = 0.0
 	add_child(node)
@@ -310,6 +323,15 @@ func _show_map() -> void:
 	if _celebration != null and is_instance_valid(_celebration):
 		_celebration.queue_free()
 	_celebration = null
+	if _map_root == null or not is_instance_valid(_map_root):
+		_build_map()
+	else:
+		_refresh_map()
+	_set_screen(_map_root)
+
+
+## يبني الخريطة مرة واحدة فقط، ثم تُحدَّث في مكانها وتُعاد للاستخدام
+func _build_map() -> void:
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_background())
@@ -404,10 +426,9 @@ func _show_map() -> void:
 		for i in Content.elements_for(w).size():
 			if not (_folded and _stars_for(w, i + 1) > 0):
 				visible_levels += 1
-	var height := MAP_TOP + Content.WORLDS.size() * 54.0 + visible_levels * NODE_STEP + MAP_BOTTOM
 
 	var map := Control.new()
-	map.custom_minimum_size = Vector2(0, height)
+	map.custom_minimum_size = Vector2(0, MAP_TOP + Content.WORLDS.size() * 54.0 + visible_levels * NODE_STEP + MAP_BOTTOM)
 	map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	map.mouse_filter = Control.MOUSE_FILTER_PASS
 	scroll.add_child(map)
@@ -426,11 +447,7 @@ func _show_map() -> void:
 	var target := _current_target()
 	var ring := Ring.new()
 	ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if target.x >= 1:
-		ring.ring_color = Content.world_color(Content.world_of(target.x))
-		var rsize := maxi(1, _game_sequence().size())
-		var rdone := clampi(_resume_index(target.x, target.y + 1), 0, rsize)
-		ring.frac = float(rdone) / float(rsize)
+	ring.visible = target.x >= 1
 	map.add_child(ring)
 
 	# رؤوس العوالم: عنوان وشريط تقدّم صغير لكل عالم
@@ -457,15 +474,12 @@ func _show_map() -> void:
 		wfill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		wfill.add_theme_stylebox_override("panel", Ui.flat(wc, 4))
 		wbar.add_child(wfill)
-		var wels := Content.elements_for(w)
-		var wdone := 0
-		for i in wels.size():
-			if _stars_for(w, i + 1) > 0:
-				wdone += 1
-		var wratio := float(wdone) / maxf(1.0, float(wels.size()))
-		wbar.resized.connect(func() -> void: wfill.size = Vector2(wbar.size.x * wratio, wbar.size.y))
-		hb.add_child(Ui.label("%d/%d" % [wdone, wels.size()], 14, Ui.INK_SOFT))
-		headers.append({"node": hb, "world": w})
+		var wcount := Ui.label("", 14, Ui.INK_SOFT)
+		hb.add_child(wcount)
+		wbar.resized.connect(func() -> void:
+			wfill.size = Vector2(wbar.size.x * _world_ratio(w), wbar.size.y)
+		)
+		headers.append({"node": hb, "world": w, "fill": wfill, "count": wcount})
 
 	var nodes: Array = []
 	var g := 0
@@ -481,10 +495,9 @@ func _show_map() -> void:
 				unlocked = g < _unlock_count
 			var playable := unlocked and not done
 			var visible := not (_folded and done)
-			var b := _map_node(el, unlocked, wc, done)
-			b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var item := _make_map_node(el, unlocked, wc, done, map)
+			var b: Button = item["button"]
 			b.visible = visible
-			map.add_child(b)
 			var row: HBoxContainer = null
 			if unlocked:
 				row = HBoxContainer.new()
@@ -498,12 +511,26 @@ func _show_map() -> void:
 					row.add_child(DrawnIcon.new("star", Color("E5DED4"), 15.0))
 				map.add_child(row)
 			nodes.append({
-				"button": b, "stars": row, "unlocked": playable,
-				"world": w, "level": i, "visible": visible,
-				"current": target.x == w and target.y == i,
+				"button": b, "center": item["center"], "stars": row,
+				"world": w, "level": i, "done": done, "unlocked": playable,
+				"visible": visible, "current": target.x == w and target.y == i,
 			})
 			prev_done = done
 			g += 1
+
+	var resume := Ui.button("أكمل", Content.world_color(Content.world_of(1)), Color.WHITE, 20)
+	resume.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	resume.offset_left = -110
+	resume.offset_right = 110
+	resume.offset_top = -96
+	resume.offset_bottom = -40
+	resume.visible = target.x >= 1
+	root.add_child(resume)
+	resume.pressed.connect(func() -> void:
+		var t := _current_target()
+		if t.x >= 1:
+			_start_level(t.x, t.y)
+	)
 
 	var first_open := not _map_opened
 	_map_opened = true
@@ -595,19 +622,170 @@ func _show_map() -> void:
 			moved[0] += (ev as InputEventScreenDrag).relative.length()
 	)
 
-	# زر سفلي مثبّت: يكمل المستوى الحالي من حيث توقفت
-	if target.x >= 1:
-		var cur_el: Dictionary = Content.elements_for(target.x)[target.y]
-		var resume := Ui.button("أكمل: %s" % cur_el["label"], Content.world_color(Content.world_of(target.x)), Content.world_on(Content.world_of(target.x)), 20)
-		resume.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-		resume.offset_left = -110
-		resume.offset_right = 110
-		resume.offset_top = -96
-		resume.offset_bottom = -40
-		root.add_child(resume)
-		resume.pressed.connect(func() -> void: _start_level(target.x, target.y))
+	_map_root = root
+	_map_scroll_control = scroll
+	_map_control = map
+	_map_fold = fold
+	_map_ring = ring
+	_map_resume = resume
+	_map_nodes = nodes
+	_map_headers = headers
+	_map_layout = layout
+	_refresh_map()
 
-	_set_screen(root)
+
+## نسبة إنجاز عالم (لشريط التقدّم)
+func _world_ratio(w: int) -> float:
+	var els := Content.elements_for(w)
+	var dn := 0
+	for k in els.size():
+		if _stars_for(w, k + 1) > 0:
+			dn += 1
+	return float(dn) / maxf(1.0, float(els.size()))
+
+
+func _make_map_node(el: Dictionary, unlocked: bool, wc: Color, done: bool, parent: Control) -> Dictionary:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(NODE_SIZE, NODE_SIZE)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_style_map_node(b, unlocked, wc, done)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(center)
+	_fill_map_node_center(center, el, unlocked, done)
+	parent.add_child(b)
+	return {"button": b, "center": center}
+
+
+func _style_map_node(b: Button, unlocked: bool, wc: Color, done: bool) -> void:
+	var r := int(NODE_SIZE * 0.5)
+	if done:
+		for key in ["normal", "hover", "pressed", "disabled"]:
+			b.add_theme_stylebox_override(key, Ui.flat(Color("F6FBF6"), r, 3, Ui.MINT))
+		b.disabled = true
+	elif unlocked:
+		b.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, r, 4, wc))
+		b.add_theme_stylebox_override("hover", Ui.flat(Color("FFFBF4"), r, 4, wc))
+		b.add_theme_stylebox_override("pressed", Ui.flat(Color("F5EEE4"), r, 4, wc))
+		b.disabled = false
+	else:
+		var dim := Ui.flat(Color("F0EAE1"), r, 2, Color("DDD5CA"))
+		for key in ["normal", "hover", "pressed", "disabled"]:
+			b.add_theme_stylebox_override(key, dim)
+		b.disabled = true
+
+
+func _fill_map_node_center(center: CenterContainer, el: Dictionary, unlocked: bool, done: bool) -> void:
+	for c in center.get_children():
+		center.remove_child(c)
+		c.queue_free()
+	if unlocked:
+		var ev := Ui.element_view(el, NODE_SIZE * 0.62)
+		if done:
+			ev.modulate = Color(1, 1, 1, 0.45)
+		center.add_child(ev)
+	else:
+		center.add_child(DrawnIcon.new("lock", Color("B3ABA0"), NODE_SIZE * 0.38))
+
+
+## يحدّث كل عناصر الخريطة في مكانها بعد تغيّر التقدّم أو الطي
+func _refresh_map() -> void:
+	if _map_root == null or not is_instance_valid(_map_root):
+		return
+	_map_fold.text = "إظهار المنجز" if _folded else "إخفاء المنجز"
+	var target := _current_target()
+	var g := 0
+	var prev_done := true
+	for item in _map_nodes:
+		var w: int = item["world"]
+		var i: int = item["level"]
+		var el: Dictionary = Content.elements_for(w)[i]
+		var wc := Content.world_color(Content.world_of(w))
+		var done := _stars_for(w, i + 1) > 0
+		var unlocked := g == 0 or prev_done
+		if _unlock_count >= 0:
+			unlocked = g < _unlock_count
+		var playable := unlocked and not done
+		var visible := not (_folded and done)
+		var current := target.x == w and target.y == i
+		if bool(item["done"]) != done or bool(item["unlocked"]) != playable:
+			_style_map_node(item["button"], unlocked, wc, done)
+			_fill_map_node_center(item["center"], el, unlocked, done)
+			_fill_star_row(item, unlocked, done)
+		item["done"] = done
+		item["unlocked"] = playable
+		item["visible"] = visible
+		item["current"] = current
+		var bb: Button = item["button"]
+		bb.visible = visible
+		var rr = item["stars"]
+		if rr != null:
+			rr.visible = visible and unlocked
+		prev_done = done
+		g += 1
+	# الحلقة وزر الاستئناف
+	_map_ring.visible = target.x >= 1
+	if target.x >= 1:
+		var wc2 := Content.world_color(Content.world_of(target.x))
+		_map_ring.ring_color = wc2
+		var rsize := maxi(1, _game_sequence().size())
+		var rdone := clampi(_resume_index(target.x, target.y + 1), 0, rsize)
+		_map_ring.frac = float(rdone) / float(rsize)
+		var el2: Dictionary = Content.elements_for(target.x)[target.y]
+		_map_resume.text = "أكمل: %s" % el2["label"]
+		_map_resume.add_theme_stylebox_override("normal", Ui.flat(wc2, 24))
+		_map_resume.add_theme_stylebox_override("hover", Ui.flat(wc2.lightened(0.05), 24))
+		_map_resume.add_theme_stylebox_override("pressed", Ui.flat(wc2.darkened(0.1), 24))
+		var on_color := Content.world_on(Content.world_of(target.x))
+		for key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_disabled_color"]:
+			_map_resume.add_theme_color_override(key, on_color)
+	_map_resume.visible = target.x >= 1
+	# رؤوس العوالم
+	for hd in _map_headers:
+		var w2: int = hd["world"]
+		var els := Content.elements_for(w2)
+		var dn := 0
+		for k in els.size():
+			if _stars_for(w2, k + 1) > 0:
+				dn += 1
+		(hd["count"] as Label).text = "%d/%d" % [dn, els.size()]
+		var fill: Panel = hd["fill"]
+		fill.size = Vector2(fill.get_parent().size.x * _world_ratio(w2), fill.get_parent().size.y)
+	# الحجم ثم التوزيع
+	var visible_levels := 0
+	for item in _map_nodes:
+		if bool(item["visible"]):
+			visible_levels += 1
+	_map_control.custom_minimum_size = Vector2(0, MAP_TOP + Content.WORLDS.size() * 54.0 + visible_levels * NODE_STEP + MAP_BOTTOM)
+	if _map_control.is_inside_tree():
+		_map_layout.call()
+
+
+func _fill_star_row(item: Dictionary, unlocked: bool, done: bool) -> void:
+	var row: HBoxContainer = item["stars"]
+	if row == null:
+		if not unlocked:
+			return
+		row = HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 2)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_map_control.add_child(row)
+		item["stars"] = row
+	for c in row.get_children():
+		row.remove_child(c)
+		c.queue_free()
+	row.visible = unlocked and bool(item["visible"])
+	if not unlocked:
+		return
+	if done:
+		row.add_child(DrawnIcon.new("check", Ui.MINT, 18.0))
+	else:
+		row.add_child(DrawnIcon.new("star", Color("E5DED4"), 15.0))
+
 
 func _background() -> ColorRect:
 	var bg := ColorRect.new()
@@ -615,40 +793,6 @@ func _background() -> ColorRect:
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return bg
-
-
-func _map_node(element: Dictionary, unlocked: bool, world_color: Color, done: bool = false) -> Button:
-	var r := int(NODE_SIZE * 0.5)
-	var b := Button.new()
-	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(NODE_SIZE, NODE_SIZE)
-	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	if done:
-		for key in ["normal", "hover", "pressed", "disabled"]:
-			b.add_theme_stylebox_override(key, Ui.flat(Color("F6FBF6"), r, 3, Ui.MINT))
-		b.disabled = true
-	elif unlocked:
-		b.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, r, 4, world_color))
-		b.add_theme_stylebox_override("hover", Ui.flat(Color("FFFBF4"), r, 4, world_color))
-		b.add_theme_stylebox_override("pressed", Ui.flat(Color("F5EEE4"), r, 4, world_color))
-	else:
-		var dim := Ui.flat(Color("F0EAE1"), r, 2, Color("DDD5CA"))
-		for key in ["normal", "hover", "pressed", "disabled"]:
-			b.add_theme_stylebox_override(key, dim)
-		b.disabled = true
-
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b.add_child(center)
-	if unlocked:
-		var ev := Ui.element_view(element, NODE_SIZE * 0.62)
-		if done:
-			ev.modulate = Color(1, 1, 1, 0.45)
-		center.add_child(ev)
-	else:
-		center.add_child(DrawnIcon.new("lock", Color("B3ABA0"), NODE_SIZE * 0.38))
-	return b
 
 
 ## وميض هادئ متكرر على المستوى الحالي فقط
