@@ -16,6 +16,82 @@ const LINE := Color("EFE8DE")
 
 static var _font: Font = null
 static var _utterance := 0
+static var bubble_host: Control = null
+static var _bubble: Control = null
+
+
+## وجه يرمش لعنصر تعلّم: جسم الشكل/الدائرة ثم عينان وابتسامة.
+## لا يعترض اللمس، ولا يعيد الرسم إلا عند فتح/إغلاق العينين.
+class Face extends Control:
+	var tint := Color.WHITE
+	var kind := ""
+	var _blink := 2.0
+	var _closed := false
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_blink = randf_range(1.2, 3.4)
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		_blink -= delta
+		if _blink > 0.0:
+			return
+		_closed = not _closed
+		if _closed:
+			_blink = 0.12
+		else:
+			_blink = randf_range(1.8, 4.2)
+		queue_redraw()
+
+	func _draw() -> void:
+		var s := minf(size.x, size.y)
+		if s < 10.0:
+			return
+		var c := size * 0.5
+		var r := s * 0.44
+		if kind == "rectangle":
+			r = s * 0.34
+		elif kind == "crescent":
+			r = s * 0.4
+		var edge := tint.lerp(Color("3E3A34"), 0.4)
+		if kind == "":
+			draw_circle(c, r, tint)
+			draw_arc(c, r, 0.0, TAU, 36, edge, 2.5, true)
+			draw_circle(c + Vector2(-r * 0.34, -r * 0.36), r * 0.15, Color(1, 1, 1, 0.45))
+		else:
+			var pts := Ui.shape_points(kind, r)
+			var shifted := PackedVector2Array()
+			for p in pts:
+				shifted.append(c + p)
+			draw_colored_polygon(shifted, tint)
+			var ring := PackedVector2Array()
+			for p in shifted:
+				ring.append(p)
+			ring.append(shifted[0])
+			draw_polyline(ring, edge, 2.5, true)
+			if kind != "crescent":
+				draw_circle(c + Vector2(-r * 0.34, -r * 0.36), maxf(2.0, r * 0.15), Color(1, 1, 1, 0.45))
+		_draw_face(c, s)
+
+	func _draw_face(c: Vector2, s: float) -> void:
+		var fr := s * 0.2
+		if fr < 5.0:
+			return
+		var ink := Color("3E3A34") if tint.get_luminance() > 0.42 else Color.WHITE
+		var openness := 0.12 if _closed else 1.0
+		var eye := maxf(1.6, fr * 0.15)
+		for side in [-1.0, 1.0]:
+			draw_set_transform(c + Vector2(side * fr * 0.42, -fr * 0.08), 0.0, Vector2(1.0, openness))
+			draw_circle(Vector2.ZERO, eye, ink)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		if fr >= 8.0:
+			draw_circle(c + Vector2(-fr * 0.68, fr * 0.22), fr * 0.13, Color(1.0, 0.6, 0.65, 0.45))
+			draw_circle(c + Vector2(fr * 0.68, fr * 0.22), fr * 0.13, Color(1.0, 0.6, 0.65, 0.45))
+		if _closed:
+			draw_arc(c + Vector2(0.0, fr * 0.2), fr * 0.26, 0.4, PI - 0.4, 10, ink, 2.0, true)
+		else:
+			draw_arc(c + Vector2(0.0, fr * 0.16), fr * 0.34, 0.25, PI - 0.25, 12, ink, 2.0, true)
 
 
 static func font() -> Font:
@@ -94,7 +170,7 @@ static func circle(color: Color, diameter: float, content: String = "") -> Contr
 	return holder
 
 
-## عنصر التعلّم للعرض (كما في ElementFace الأصلي). كل شيء IGNORE للمس.
+## عنصر التعلّم للعرض. الأرقام والحروف كحرف أنيق، والألوان والأشكال بوجه يرمش.
 static func element_view(element: Dictionary, size: float) -> Control:
 	if element.has("glyph"):
 		var box := Control.new()
@@ -107,12 +183,69 @@ static func element_view(element: Dictionary, size: float) -> Control:
 		l.set_anchors_preset(Control.PRESET_FULL_RECT)
 		box.add_child(l)
 		return box
+	var f := Face.new()
+	f.tint = Color.html(str(element["color"]))
 	if element.has("kind"):
-		return circle(Color.html(str(element["color"])), size)
-	return circle(Color.html(str(element["color"])), size)
+		f.kind = str(element["kind"])
+	f.custom_minimum_size = Vector2(size, size)
+	f.size = Vector2(size, size)
+	return f
 
 
+## نقاط الأشكال العشرة (نفس أسماء عالم الأشكال)
+static func shape_points(kind: String, r: float) -> PackedVector2Array:
+	var pts: Array = []
+	match kind:
+		"square":
+			pts = [Vector2(-r, -r), Vector2(r, -r), Vector2(r, r), Vector2(-r, r)]
+		"rectangle":
+			pts = [Vector2(-r * 1.3, -r * 0.7), Vector2(r * 1.3, -r * 0.7), Vector2(r * 1.3, r * 0.7), Vector2(-r * 1.3, r * 0.7)]
+		"triangle":
+			for i in 3:
+				var ta := -PI * 0.5 + i * TAU / 3.0
+				pts.append(Vector2(cos(ta), sin(ta)) * r)
+		"star":
+			for i in 10:
+				var sr: float = r if i % 2 == 0 else r * 0.45
+				var sa := -PI * 0.5 + i * PI / 5.0
+				pts.append(Vector2(cos(sa), sin(sa)) * sr)
+		"heart":
+			for i in 22:
+				var ht := i * TAU / 22.0
+				var hx := 16.0 * pow(sin(ht), 3.0)
+				var hy := -(13.0 * cos(ht) - 5.0 * cos(2.0 * ht) - 2.0 * cos(3.0 * ht) - cos(4.0 * ht))
+				pts.append(Vector2(hx, hy) * (r / 16.0))
+		"diamond":
+			pts = [Vector2(0, -r), Vector2(r, 0), Vector2(0, r), Vector2(-r, 0)]
+		"hexagon":
+			for i in 6:
+				var ha := -PI * 0.5 + i * TAU / 6.0
+				pts.append(Vector2(cos(ha), sin(ha)) * r)
+		"crescent":
+			for i in 14:
+				var ca := deg_to_rad(50.0) + (i / 13.0) * deg_to_rad(260.0)
+				pts.append(Vector2(cos(ca), sin(ca)) * r)
+			for i in 14:
+				var cb := deg_to_rad(310.0) + (i / 13.0) * deg_to_rad(100.0)
+				pts.append(Vector2(-r * 0.35, 0.0) + Vector2(cos(cb), sin(cb)) * (r * 0.9))
+		"oval":
+			for i in 18:
+				var oa := i * TAU / 18.0
+				pts.append(Vector2(cos(oa), sin(oa) * 0.66) * r)
+		_:
+			for i in 16:
+				var da := i * TAU / 16.0
+				pts.append(Vector2(cos(da), sin(da)) * r)
+	var out := PackedVector2Array()
+	for q in pts:
+		out.append(q)
+	return out
+
+
+## ينطق النص ويظهر فقاعة الكلمة معه في الوقت نفسه
 static func say(text: String) -> void:
+	if bubble_host != null and is_instance_valid(bubble_host) and bubble_host.is_inside_tree() and bubble_host.size.x > 10.0:
+		bubble(bubble_host, Vector2(bubble_host.size.x * 0.5, bubble_host.size.y - 28.0), text, Color("D9CEBF"))
 	if not DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
 		return
 	_utterance += 1
@@ -121,6 +254,40 @@ static func say(text: String) -> void:
 	if voices.size() > 0:
 		voice = voices[0]
 	DisplayServer.tts_speak(text, voice, 90, 1.0, 1.0, _utterance)
+
+
+## فقاعة كلمة تكبر نابضة ثم تتلاشى — واحدة فقط في كل لحظة
+static func bubble(parent: Control, at: Vector2, text: String, col: Color) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	if _bubble != null and is_instance_valid(_bubble):
+		_bubble.queue_free()
+	var fs := 20
+	var tw := font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	var w := tw.x + 30.0
+	var h := 42.0
+	var panel := Panel.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", flat(Color.WHITE, 16, 2, col))
+	panel.size = Vector2(w, h)
+	var l := label(text, fs, INK)
+	l.size = Vector2(w, h)
+	panel.add_child(l)
+	parent.add_child(panel)
+	var px := clampf(at.x - w * 0.5, 4.0, maxf(4.0, parent.size.x - w - 4.0))
+	var py := at.y - h - 26.0
+	if py < 4.0:
+		py = at.y + 30.0
+	panel.position = Vector2(px, py)
+	panel.pivot_offset = Vector2(w * 0.5, h * 0.5)
+	panel.scale = Vector2(0.3, 0.3)
+	var grow := panel.create_tween()
+	grow.tween_property(panel, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var wait := panel.create_tween()
+	wait.tween_interval(1.2)
+	wait.tween_property(panel, "modulate:a", 0.0, 0.3)
+	wait.tween_callback(panel.queue_free)
+	_bubble = panel
 
 
 ## سحق وتمدد نابض عند اللمس (spring) — يلغي أي نبضة سابقة على نفس العنصر
@@ -171,7 +338,10 @@ static func sfx(parent: Node, sound: String, pitch: float = 1.0) -> void:
 		return
 	var p := AudioStreamPlayer.new()
 	p.stream = stream
-	p.pitch_scale = clampf(pitch, 0.5, 2.0)
+	var final_pitch := pitch
+	if is_equal_approx(pitch, 1.0) and sound == "pop":
+		final_pitch = randf_range(0.9, 1.18)
+	p.pitch_scale = clampf(final_pitch, 0.5, 2.0)
 	parent.get_tree().root.add_child(p)
 	p.finished.connect(p.queue_free)
 	p.play()

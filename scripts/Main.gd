@@ -75,6 +75,7 @@ func _set_screen(node: Control) -> void:
 
 
 func _show_map() -> void:
+	Ui.bubble_host = null
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_background())
@@ -342,6 +343,7 @@ func _build_game() -> void:
 	_title_label.text = GAME_TITLES[game_id]
 	if _fx != null and not is_instance_valid(_fx):
 		_fx = null
+	Ui.bubble_host = _fx
 	var game := Games.make(game_id, _world, _element, _on_game_done, _on_mistake, _fx)
 	game.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_game_area.add_child(game)
