@@ -19,6 +19,10 @@ static var _utterance := 0
 static var speech_volume := 90
 static var sfx_volume := 1.0
 static var _diag: Array = []
+static var _voices_ready := false
+static var _ar_voice := ""
+static var _all_voices := 0
+static var _speaking := false
 const PRAISES := ["أحسنتِ!", "ما شاء الله!", "رائعة يا بطلة!", "ممتازة!", "أنتِ نجمة!", "أبدعتِ!"]
 
 
@@ -116,33 +120,47 @@ static func element_view(element: Dictionary, size: float) -> Control:
 	return circle(Color.html(str(element["color"])), size)
 
 
-## ينطق النص مع إيقاف أي نطق سابق، ويسجّل تشخيصًا لمساعدة الوالدين على حلّ مشكلة النطق
-static func say(text: String) -> void:
-	var has_tts := DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH)
-	if has_tts:
-		DisplayServer.tts_stop()
-	var ar: Variant = []
-	var every: Variant = []
-	if has_tts:
-		ar = DisplayServer.tts_get_voices_for_language("ar")
-		every = DisplayServer.tts_get_voices()
-	var voice := ""
+## يقرأ أصوات الجهاز مرة واحدة فقط — استعلام TTS في كل نطق كان يبطئ الواجهة بشدة
+static func _ensure_voices() -> void:
+	if _voices_ready:
+		return
+	_voices_ready = true
+	if not DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
+		return
+	var ar: Variant = DisplayServer.tts_get_voices_for_language("ar")
+	_all_voices = DisplayServer.tts_get_voices().size()
 	if ar.size() > 0:
-		voice = ar[0]
-	_utterance += 1
-	if has_tts:
-		DisplayServer.tts_speak(text, voice, clampi(speech_volume, 0, 100), 1.0, 1.0, _utterance)
-	var line := "%s | %s | tts=%s ar=%d all=%d voice=%s" % [Time.get_time_string_from_system(), text, str(has_tts), ar.size(), every.size(), voice]
+		_ar_voice = str(ar[0])
+
+
+## ينطق النص فقط إن وُجد صوت عربي على الجهاز، مع قطع النطق السابق
+static func say(text: String) -> void:
+	_ensure_voices()
+	if _ar_voice != "" and speech_volume > 0:
+		_utterance += 1
+		_speaking = true
+		DisplayServer.tts_speak(text, _ar_voice, clampi(speech_volume, 0, 100), 1.0, 1.0, _utterance, true)
+	var line := "%s | %s | ar=%s all=%d" % [Time.get_time_string_from_system(), text, _ar_voice if _ar_voice != "" else "none", _all_voices]
 	_diag.append(line)
 	if _diag.size() > 100:
 		_diag.pop_front()
 	_write_diag(line)
 
 
-## يقطع النطق الحالي فورًا
+## يقطع النطق الحالي فورًا (فقط إن كان هناك ما يُنطق)
 static func stop_speech() -> void:
-	if DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
+	if _speaking and _ar_voice != "":
 		DisplayServer.tts_stop()
+	_speaking = false
+
+
+## سطر تتبّع قصير في السجل التشخيصي (الأحداث المهمة في الواجهة)
+static func trace(text: String) -> void:
+	var line := "%s | • %s" % [Time.get_time_string_from_system(), text]
+	_diag.append(line)
+	if _diag.size() > 100:
+		_diag.pop_front()
+	_write_diag(line)
 
 
 ## جملة مدح عشوائية حتى لا تتكرر نفس الكلمة
@@ -172,14 +190,12 @@ static func speakable(node: Control, text: String) -> void:
 	)
 
 
-## تقرير تشخيصي عن النطق: هل الميزة موجودة، وما الأصوات المتاحة، وآخر المحاولات
+## تقرير تشخيصي عن النطق: هل يوجد صوت عربي، وآخر المحاولات والأحداث
 static func diag_report() -> String:
+	_ensure_voices()
 	var lines: Array = []
 	var has_tts := DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH)
-	lines.append("tts=%s" % str(has_tts))
-	if has_tts:
-		lines.append("ar voices: %s" % str(DisplayServer.tts_get_voices_for_language("ar")))
-		lines.append("all voices: %s" % str(DisplayServer.tts_get_voices()))
+	lines.append("tts=%s  ar_voice=%s  all=%d" % [str(has_tts), _ar_voice if _ar_voice != "" else "none", _all_voices])
 	lines.append_array(_diag.slice(maxi(0, _diag.size() - 30)))
 	return "\n".join(lines)
 

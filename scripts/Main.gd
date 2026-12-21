@@ -18,7 +18,7 @@ const MAP_OFFSETS := [0.0, 56.0, 80.0, 56.0, 0.0, -56.0, -80.0, -56.0]
 const NODE_SIZE := 90.0
 const NODE_STEP := 122.0
 const MAP_TOP := 30.0
-const MAP_BOTTOM := 80.0
+const MAP_BOTTOM := 112.0
 
 
 class PathLine extends Control:
@@ -188,6 +188,7 @@ func _set_screen(node: Control) -> void:
 
 func _show_map() -> void:
 	_bank_time()
+	Ui.trace("map")
 	_in_level = false
 	_close_pause()
 	if _celebration != null and is_instance_valid(_celebration):
@@ -380,13 +381,14 @@ func _show_map() -> void:
 	)
 
 	# زر سفلي مثبّت: يكمل المستوى الحالي من حيث توقفت
+	# (مرفوع عن حافة الشاشة كي لا يلتقطه شريط التنقل في أندرويد)
 	if current >= 0:
 		var resume := Ui.button("أكمل من هنا", world_color, Color.WHITE, 22)
 		resume.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-		resume.offset_left = -105
-		resume.offset_right = 105
-		resume.offset_top = -66
-		resume.offset_bottom = -16
+		resume.offset_left = -110
+		resume.offset_right = 110
+		resume.offset_top = -96
+		resume.offset_bottom = -40
 		root.add_child(resume)
 		resume.pressed.connect(func() -> void: _start_level(current))
 
@@ -458,6 +460,7 @@ func _start_level(index: int) -> void:
 	if _stars_for(_world, index + 1) == 0:
 		saved = _resume_index(_world, index + 1)
 	_game_index = clampi(saved, 0, _sequence.size() - 1)
+	Ui.trace("level %d game %d" % [index + 1, _game_index])
 	_in_level = true
 	_build_level_screen()
 	_build_game()
@@ -565,6 +568,7 @@ func _build_game() -> void:
 func _on_game_done() -> void:
 	Ui.hum(25)
 	_game_index += 1
+	Ui.trace("game done -> %d" % _game_index)
 	_progress.set_value("stats", "games", int(_progress.get_value("stats", "games", 0)) + 1)
 	_progress.save("user://progress.cfg")
 	if _game_index < _sequence.size():
@@ -643,7 +647,7 @@ func _show_celebration(big: bool = false) -> void:
 		strip.add_theme_constant_override("separation", 6)
 		strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		for el in Content.elements_for(_world):
-			strip.add_child(Ui.element_view(el, 30))
+			strip.add_child(Ui.element_view(el, 26))
 		col.add_child(strip)
 
 	var more := Ui.button("متابعة", world_color, Color.WHITE, 26)
@@ -688,6 +692,7 @@ func _confetti(fx: Control, pos: Vector2) -> void:
 func _show_pause() -> void:
 	if _pause_layer != null and is_instance_valid(_pause_layer):
 		return
+	Ui.trace("pause")
 	var overlay := Control.new()
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	var dim := ColorRect.new()
@@ -740,6 +745,7 @@ func _show_pause() -> void:
 
 func _close_pause() -> void:
 	if _pause_layer != null and is_instance_valid(_pause_layer):
+		Ui.trace("pause closed")
 		_pause_layer.queue_free()
 	_pause_layer = null
 
@@ -749,6 +755,7 @@ func _close_pause() -> void:
 func _show_settings() -> void:
 	_in_level = false
 	_bank_time()
+	Ui.trace("settings")
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_background())
@@ -825,11 +832,12 @@ func _show_settings() -> void:
 	summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inner.add_child(summary)
-	var copy_row := HBoxContainer.new()
+	var copy_row := VBoxContainer.new()
 	copy_row.add_theme_constant_override("separation", 8)
-	copy_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	inner.add_child(copy_row)
 	var copy_sum := Ui.button("نسخ الملخص", Ui.LILAC, Color.WHITE, 16)
+	copy_sum.custom_minimum_size = Vector2(200, 40)
+	copy_sum.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	copy_row.add_child(copy_sum)
 	copy_sum.pressed.connect(func() -> void:
 		DisplayServer.clipboard_set(_summary_text())
