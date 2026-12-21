@@ -406,17 +406,18 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 		b.pressed.connect(func() -> void:
 			if answered[0]:
 				return
-			Ui.say(opt["label"])
 			if int(opt["id"]) == int(element["id"]):
 				answered[0] = true
 				_mark_correct(b)
 				Ui.sfx(b, "sparkle")
+				Ui.say(Content.success_line(world_id, element))
 				var hit: Vector2 = press_at[0]
 				if hit.x < 0.0 or hit.y < 0.0:
 					hit = b.get_global_rect().get_center()
 				_burst(fx, hit, element)
 				_later(b, 0.8, on_done)
 			else:
+				Ui.say(opt["label"])
 				on_mistake.call()
 				_mark_wrong_flash(b)
 				var cb: Control = null
@@ -509,9 +510,25 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 					tile.move_to_front()
 					Ui.hum(10)
 					Ui.say(tile_element["label"])
+					# كأنها تُرفع عن السطح: تكبير خفيف وظل أعمق
+					tile.pivot_offset = tile.size * 0.5
+					var lift := tile.create_tween()
+					lift.tween_property(tile, "scale", Vector2(1.08, 1.08), 0.16)
+					var up := Ui.flat(Color.WHITE, 24)
+					up.shadow_color = Color(0, 0, 0, 0.22)
+					up.shadow_size = 14
+					up.shadow_offset = Vector2(0, 8)
+					tile.add_theme_stylebox_override("panel", up)
 				elif int(state["active"]) == idx:
 					state["dragging"] = false
 					state["active"] = -1
+					var drop := tile.create_tween()
+					drop.tween_property(tile, "scale", Vector2.ONE, 0.14)
+					var down := Ui.flat(Color.WHITE, 24)
+					down.shadow_color = Color(0, 0, 0, 0.12)
+					down.shadow_size = 6
+					down.shadow_offset = Vector2(0, 3)
+					tile.add_theme_stylebox_override("panel", down)
 					var cur := tile.get_global_rect().get_center()
 					var tgt := target.get_global_rect().get_center()
 					var half: float = target.size.x * 0.62
@@ -525,6 +542,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 						var tint := Color(item_color.r, item_color.g, item_color.b, 0.2)
 						target.add_theme_stylebox_override("panel", Ui.flat(tint, 28, 3, border_color))
 						Ui.sfx(tile, "sparkle")
+						Ui.say(Content.success_line(world_id, element))
 						_burst(fx, target.get_global_rect().get_center(), element)
 						var dest := target.position + target.size * 0.5 - tile.size * 0.5
 						var snap := tile.create_tween()
@@ -819,7 +837,7 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 	var fxv: Control = st.get("fx", null)
 	var eh: Control = st["element_holder"]
 	_burst(fxv, eh.get_global_rect().get_center(), element)
-	Ui.say("أحسنتِ! %s" % element["label"])
+	Ui.say(Content.success_line(world_id, element))
 	_later(b, 0.85, on_done)
 
 
@@ -943,6 +961,7 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			counter.add_theme_color_override("font_color", Color("4CAF50") if popped[0] >= 5 else world_color)
 			_burst(fx, b.get_global_rect().get_center(), element)
 			if popped[0] >= 5:
+				Ui.say(Content.success_line(world_id, element))
 				_later(b, 0.4, on_done)
 		)
 		entries.append({"button": b, "xf": xf, "phase": phase})
@@ -1071,6 +1090,7 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 						render.call(c)
 						busy[0] = false
 						if int(cards[a]["id"]) == int(element["id"]):
+							Ui.say(Content.success_line(world_id, element))
 							on_done.call()
 					else:
 						flipped[a] = false
@@ -1255,6 +1275,7 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 				if val == count_n:
 					opt_answered[0] = true
 					Ui.sfx(ob, "sparkle")
+					Ui.say(Content.success_line(world_id, element))
 					var hit: Vector2 = press_at[0]
 					if hit.x < 0.0 or hit.y < 0.0:
 						hit = ob.get_global_rect().get_center()

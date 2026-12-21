@@ -50,3 +50,17 @@ func _draw() -> void:
 			var p3 := c + Vector2(s * 0.30, -s * 0.22)
 			draw_line(p1, p2, color, maxf(2.0, s * 0.14), true)
 			draw_line(p2, p3, color, maxf(2.0, s * 0.14), true)
+		"settings":
+			for k in 3:
+				var yy := c.y + (k - 1) * s * 0.26
+				draw_line(Vector2(c.x - s * 0.38, yy), Vector2(c.x + s * 0.38, yy), color, maxf(2.0, s * 0.08), true)
+				var knob_x := c.x + s * 0.18
+				if k == 1:
+					knob_x = c.x - s * 0.12
+				elif k == 2:
+					knob_x = c.x + s * 0.05
+				draw_circle(Vector2(knob_x, yy), maxf(2.5, s * 0.1), color)
+		"drag":
+			for k in 3:
+				var dy := c.y + (k - 1) * s * 0.26
+				draw_line(Vector2(c.x - s * 0.35, dy), Vector2(c.x + s * 0.35, dy), color, maxf(2.0, s * 0.09), true)

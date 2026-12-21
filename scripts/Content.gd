@@ -133,3 +133,16 @@ static func options(world_id: int, element: Dictionary, count: int, seed_value: 
 ## اسم العنصر للكلام: «الأحمر»، «الدائرة»، «ثلاثة»، «أ»
 static func say_label(element: Dictionary) -> String:
 	return element["label"]
+
+
+## جملة سياقية عند النجاح: «أحسنتِ! هذا الشكل الدائرة»
+static func success_line(world_id: int, element: Dictionary) -> String:
+	match world_id:
+		1:
+			return "أحسنتِ! هذا اللون %s" % element["label"]
+		2:
+			return "أحسنتِ! هذا الشكل %s" % element["label"]
+		3:
+			return "أحسنتِ! هذا الرقم %s" % element["label"]
+		_:
+			return "أحسنتِ! هذا الحرف %s" % element["label"]
