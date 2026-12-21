@@ -884,7 +884,6 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			b.visible = false
 			popped[0] += 1
 			Ui.sfx(b, "pop")
-			Ui.say(element["label"])
 			counter.text = "%d / 5" % popped[0]
 			counter.add_theme_color_override("font_color", Color("4CAF50") if popped[0] >= 5 else world_color)
 			_burst(fx, b.get_global_rect().get_center(), element)
@@ -1007,7 +1006,6 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 					var pair_el: Dictionary = cards[a]
 					var mid: Vector2 = (bgs[a].get_global_rect().get_center() + bgs[c].get_global_rect().get_center()) * 0.5
 					_burst(fx, mid, pair_el)
-					Ui.say(pair_el["label"])
 				_later(b, 0.65, func() -> void:
 					if paired:
 						matched[a] = true
