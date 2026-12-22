@@ -6,7 +6,6 @@ extends RefCounted
 
 const CUP_COLOR := Color("FFB74D")
 const CUP_RIM := Color("FFA726")
-const FIVE := 5
 
 
 ## كأس زجاجي شفاف: تعبئة متدرّجة + حافة علوية + لمعة (كما في الأصل)
@@ -308,14 +307,6 @@ static func _tile(element: Dictionary, tile_size: float) -> Button:
 	return b
 
 
-static func _tile_number(n: int, tile_size: float) -> Button:
-	var b := Button.new()
-	_style_tile(b, tile_size)
-	var l := Ui.label(str(n), int(tile_size * 0.55), Ui.INK_SOFT)
-	_center_in(b, l)
-	return b
-
-
 static func _mark_correct(b: Button) -> void:
 	var r := int(b.custom_minimum_size.x * 0.22)
 	b.add_theme_stylebox_override("normal", Ui.flat(Color("E8F7EC"), r, 3, Ui.MINT))
@@ -336,14 +327,27 @@ static func _hint(correct: Control, others: Array = []) -> void:
 		var c := o as Control
 		if c == null or not is_instance_valid(c) or c == correct:
 			continue
+		# إلغاء أي تخفيت سابق بدل تكدّس الحركات
+		if c.has_meta("hint_dim"):
+			var old = c.get_meta("hint_dim")
+			if old is Tween and (old as Tween).is_valid():
+				(old as Tween).kill()
+		c.modulate.a = 1.0
 		var dim := c.create_tween()
+		c.set_meta("hint_dim", dim)
 		dim.tween_property(c, "modulate:a", 0.35, 0.25)
 		dim.tween_interval(1.1)
 		dim.tween_property(c, "modulate:a", 1.0, 0.35)
 	if correct == null or not is_instance_valid(correct):
 		return
+	if correct.has_meta("hint_pulse"):
+		var oldp = correct.get_meta("hint_pulse")
+		if oldp is Tween and (oldp as Tween).is_valid():
+			(oldp as Tween).kill()
+	correct.scale = Vector2.ONE
 	correct.pivot_offset = correct.size * 0.5
 	var pulse := correct.create_tween()
+	correct.set_meta("hint_pulse", pulse)
 	pulse.set_loops(2)
 	pulse.tween_property(correct, "scale", Vector2(1.12, 1.12), 0.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	pulse.tween_property(correct, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
@@ -375,6 +379,7 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 	root.add_child(grid)
 	var answered := [false]
 	var wrong_lock := [false]
+	var answer_label := Ui.label("", 18, Ui.INK_SOFT)
 	var option_buttons: Array = []
 	var correct_buttons: Array = []
 	# عشوائية في كل محاولة: نفس العنصر لا يعيد نفس الترتيب
@@ -406,6 +411,12 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 		b.pressed.connect(func() -> void:
 			if answered[0] or wrong_lock[0]:
 				return
+			# تسمية الخيار المختار لجزء من الثانية
+			answer_label.text = str(opt["label"])
+			_later(b, 1.0, func() -> void:
+				if is_instance_valid(answer_label) and answer_label.text == str(opt["label"]):
+					answer_label.text = ""
+			)
 			if int(opt["id"]) == int(element["id"]):
 				answered[0] = true
 				_mark_correct(b)
@@ -429,6 +440,7 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 				_later(b, 1.9, func() -> void: wrong_lock[0] = false)
 		)
 		grid.add_child(b)
+	root.add_child(answer_label)
 	return root
 
 
@@ -454,7 +466,9 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 	# صندوق الهدف: إطاره بلون العنصر المطلوب، والعنصر يظهر بداخله بشفافية 10%
 	var target := Panel.new()
 	target.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	target.add_theme_stylebox_override("panel", Ui.flat(Color.WHITE, 28, 3, border_color))
+	var target_normal := Ui.flat(Color.WHITE, 28, 3, border_color)
+	var target_glow := Ui.flat(Color(1, 1, 1, 0.3), 28, 7, border_color)
+	target.add_theme_stylebox_override("panel", target_normal)
 	board.add_child(target)
 	var target_center := CenterContainer.new()
 	target_center.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -476,7 +490,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 		tiles[i] = tiles[j]
 		tiles[j] = tmp
 
-	var state := {"locked": false, "dragging": false, "active": -1, "returning": -1}
+	var state := {"locked": false, "dragging": false, "active": -1, "returning": -1, "glow": false}
 	var home: Array = [Vector2.ZERO, Vector2.ZERO]
 	var tile_nodes: Array = []
 	var correct_tiles: Array = []
@@ -508,6 +522,9 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 			if ev is InputEventScreenTouch:
 				var touch := ev as InputEventScreenTouch
 				if touch.pressed:
+					# إصبع ثانٍ لا يخطف البلاطة الأولى
+					if bool(state["dragging"]):
+						return
 					state["dragging"] = true
 					state["active"] = idx
 					tile.move_to_front()
@@ -534,10 +551,13 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 					tile.add_theme_stylebox_override("panel", down)
 					var cur := tile.get_global_rect().get_center()
 					var tgt := target.get_global_rect().get_center()
-					var half: float = target.size.x * 0.62
-					var inside: bool = absf(cur.x - tgt.x) < half and absf(cur.y - tgt.y) < half
+					# حدّ لطيف للنجاح، وحدّ أضيق للحساب حتى لا تُلام الطفلة على إفلات بعيد
+					var half_ok: float = target.size.x * 0.62
+					var half_blame: float = target.size.x * 0.45
+					var near: bool = absf(cur.x - tgt.x) < half_ok and absf(cur.y - tgt.y) < half_ok
+					var inside: bool = absf(cur.x - tgt.x) < half_blame and absf(cur.y - tgt.y) < half_blame
 					var right: bool = int(tile_element["id"]) == int(element["id"])
-					if inside and right:
+					if near and right:
 						# مغناطيس سلس: تنطبق البلاطة على الخانة بحركة ناعمة كعودتها
 						state["locked"] = true
 						state["returning"] = idx
@@ -557,6 +577,8 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 						)
 						_later(tile, 0.80, on_done)
 					else:
+						state["glow"] = false
+						target.add_theme_stylebox_override("panel", target_normal)
 						var moved: float = tile.position.distance_to(home[idx])
 						var blame: bool = inside or moved >= 60.0
 						# عودة سلسة إلى المكان الأصلي بدل القفز
@@ -576,6 +598,13 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 						)
 			elif ev is InputEventScreenDrag and state["dragging"] and int(state["active"]) == idx:
 				tile.position += (ev as InputEventScreenDrag).relative
+				# يتوهج إطار الهدف عند اقتراب البلاطة
+				var cnow := tile.get_global_rect().get_center()
+				var tnow := target.get_global_rect().get_center()
+				var close: bool = absf(cnow.x - tnow.x) < target.size.x * 0.7 and absf(cnow.y - tnow.y) < target.size.x * 0.7
+				if close != bool(state["glow"]):
+					state["glow"] = close
+					target.add_theme_stylebox_override("panel", target_glow if close else target_normal)
 		)
 
 	var layout := func() -> void:
@@ -757,7 +786,7 @@ static func _shell_run(st: Dictionary) -> void:
 	if not is_instance_valid(arena):
 		return
 	var scene_tree := arena.get_tree()
-	await scene_tree.create_timer(1.3, false).timeout
+	await scene_tree.create_timer(2.0, false).timeout
 	if not is_instance_valid(arena):
 		return
 
@@ -879,7 +908,8 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 	var els := Content.elements_for(world_id)
 
 	var root := _column(8)
-	var prompt_text := "انقري كل البالونات" if is_balloon else "انقري كل فقاعات %s" % element["label"]
+	var prompt_text := "انقري بالونات %s" % element["label"] if is_balloon else "انقري فقاعات %s" % element["label"]
+	Ui.say(prompt_text)
 	var prompt := Ui.label(prompt_text, 24)
 	root.add_child(prompt)
 	Ui.speakable(prompt, prompt_text)
@@ -907,8 +937,17 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 		if done[0] or live.size() >= 9:
 			return
 		var el: Dictionary = _weighted_element(els, element, rng)
+		# لا تخلو الشاشة من الهدف
+		var has_target := false
+		for lb in live:
+			if is_instance_valid(lb) and int(lb.get_meta("element_id", -1)) == int(element["id"]):
+				has_target = true
+				break
+		if not has_target:
+			el = element
 		var phase: float = rng.randf() * TAU
 		var b := Floater.new()
+		b.set_meta("element_id", int(el["id"]))
 		b.focus_mode = Control.FOCUS_NONE
 		for key in ["normal", "hover", "pressed", "focus"]:
 			b.add_theme_stylebox_override(key, StyleBoxEmpty.new())
@@ -985,9 +1024,11 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 		var is_right := int(el["id"]) == int(element["id"])
 		b.on_gone = func() -> void: live.erase(b)
 		b.pressed.connect(func() -> void:
-			if done[0]:
+			if done[0] or bool(b.get_meta("popped", false)):
 				return
 			if is_right:
+				b.set_meta("popped", true)
+				b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				popped[0] += 1
 				Ui.sfx(b, "pop", 1.0 if is_balloon else 1.35)
 				_burst(fx, b.get_global_rect().get_center(), element)
@@ -1019,8 +1060,17 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 				b.sway_amp = minf(b.sway_amp + 8.0, 46.0)
 		)
 	spawn_timer.timeout.connect(spawn)
-	spawn.call()
-	spawn.call()
+	# أول دفعة بعد معرفة الحجم الحقيقي للصندوق
+	var seeded := [false]
+	var seed_spawn := func() -> void:
+		if seeded[0]:
+			return
+		seeded[0] = true
+		spawn.call()
+		spawn.call()
+	if box.size.x > 0.0:
+		seed_spawn.call()
+	box.resized.connect(seed_spawn)
 	return root
 
 
@@ -1041,17 +1091,23 @@ static func _weighted_element(els: Array, element: Dictionary, rng: RandomNumber
 # ============ 6) ذاكرة البطاقات (معاينة سريعة) ============
 
 static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
-	Ui.say("انظري جيداً ثم ابحثي عن الزوج")
-	var root := _column(16)
+	var prompt_text := "انظري جيداً ثم ابحثي عن الزوج"
+	Ui.say(prompt_text)
+	var root := _column(12)
 	var prompt := Ui.label("احفظي البطاقات", 24)
 	prompt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(prompt)
 	Ui.speakable_live(prompt, func() -> String: return prompt.text)
 
-	# زوج العنصر + بطاقتان تكميليتان مختلفتان تماماً
-	var extras: Array = Content.distractors(world_id, int(element["id"]), 2, randi())
-	var cards: Array = [element, element, extras[0], extras[1]]
+	# زوجان فقط
+	var pairs := 2
+	var total_cards := pairs * 2
+	var extras: Array = Content.distractors(world_id, int(element["id"]), pairs - 1, randi())
+	var cards: Array = [element, element]
+	for e in extras:
+		cards.append(e)
+		cards.append(e)
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 	for i in range(cards.size() - 1, 0, -1):
@@ -1060,17 +1116,33 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 		cards[i] = cards[j]
 		cards[j] = tmp
 
+	var card_size := 124.0 if total_cards == 4 else 92.0
+	var face_size := 84.0 if total_cards == 4 else 64.0
+	# شريط ينقص خلال ثواني المعاينة
+	var preview_bar := ProgressBar.new()
+	preview_bar.max_value = 2.4
+	preview_bar.value = 2.4
+	preview_bar.show_percentage = false
+	preview_bar.custom_minimum_size = Vector2(160, 8)
+	preview_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	preview_bar.add_theme_stylebox_override("background", Ui.flat(Color("EFE8DE"), 4))
+	preview_bar.add_theme_stylebox_override("fill", Ui.flat(Color.html(str(element["color"])), 4))
+	root.add_child(preview_bar)
+	preview_bar.create_tween().tween_property(preview_bar, "value", 0.0, 2.4)
 	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 16)
-	grid.add_theme_constant_override("v_separation", 16)
+	grid.columns = 2 if total_cards == 4 else 3
+	grid.add_theme_constant_override("h_separation", 16 if total_cards == 4 else 10)
+	grid.add_theme_constant_override("v_separation", 16 if total_cards == 4 else 10)
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	root.add_child(grid)
 
-	var flipped: Array = [false, false, false, false]
-	var matched: Array = [false, false, false, false]
-	var preview: Array = [true]
-	var busy: Array = [true]
+	var flipped: Array = []
+	var matched: Array = []
+	for i in total_cards:
+		flipped.append(false)
+		matched.append(false)
+	var preview := [true]
+	var busy := [true]
 	var bgs: Array = []
 	var centers: Array = []
 	var card_buttons: Array = []
@@ -1089,14 +1161,14 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 			center.remove_child(c)
 			c.queue_free()
 		if is_face:
-			center.add_child(Ui.element_view(cards[i], 84))
+			center.add_child(Ui.element_view(cards[i], face_size))
 		else:
 			center.add_child(DrawnIcon.new("star", Color("E8A23D"), 44.0))
 
-	for ci in 4:
+	for ci in total_cards:
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(124, 124)
+		b.custom_minimum_size = Vector2(card_size, card_size)
 		for key in ["normal", "hover", "pressed", "focus", "disabled"]:
 			b.add_theme_stylebox_override(key, StyleBoxEmpty.new())
 		var bg := Panel.new()
@@ -1120,7 +1192,7 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 			render.call(idx)
 			Ui.sfx(b, "pop", 1.3)
 			var open: Array = []
-			for k in 4:
+			for k in total_cards:
 				if bool(flipped[k]):
 					open.append(k)
 			if open.size() == 2:
@@ -1128,7 +1200,6 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 				var a: int = open[0]
 				var c: int = open[1]
 				var paired: bool = int(cards[a]["id"]) == int(cards[c]["id"])
-				# القصاصات فوراً عند التطابق — بلا انتظار الكشف، بلون البطاقة المتطابقة
 				if paired:
 					var pair_el: Dictionary = cards[a]
 					var mid: Vector2 = (bgs[a].get_global_rect().get_center() + bgs[c].get_global_rect().get_center()) * 0.5
@@ -1142,6 +1213,7 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 						render.call(a)
 						render.call(c)
 						busy[0] = false
+						Ui.sfx(b, "sparkle", 1.2)
 						if int(cards[a]["id"]) == int(element["id"]):
 							Ui.say(Content.success_line(world_id, element))
 							on_done.call()
@@ -1153,14 +1225,13 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 						busy[0] = false
 						# تلميح لطيف: وميض على موقع الزوج الأنفع
 						var mate := -1
-						for k in 4:
+						for k in total_cards:
 							if k != a and int(cards[k]["id"]) == int(cards[a]["id"]):
 								mate = k
-						# إن كان زوج البطاقة الأولى قد كُشف سابقًا، لمّحي لزوج الثانية
 						if mate >= 0 and bool(matched[mate]):
 							mate = -1
 						if mate < 0:
-							for k in 4:
+							for k in total_cards:
 								if k != c and int(cards[k]["id"]) == int(cards[c]["id"]):
 									mate = k
 						if mate >= 0:
@@ -1169,7 +1240,7 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 				)
 		)
 
-	# زر سفلي يعيد كشف البطاقات لثوانٍ
+	# زر سفلي يعيد كشف البطاقات لثوانٍ (بعد خلط غير المطابق)
 	var again := Ui.button("أعيدي المعاينة", Color("EFE8DE"), Ui.INK_SOFT, 15)
 	again.custom_minimum_size = Vector2(170, 36)
 	again.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -1178,9 +1249,8 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 	again.pressed.connect(func() -> void:
 		if bool(busy[0]) or bool(preview[0]):
 			return
-		# خلط البطاقات غير المطابقة ثم معاينة جديدة: إعادة محاولة لا مساعدة على الغش
 		var open_idx: Array = []
-		for k in 4:
+		for k in total_cards:
 			if not bool(matched[k]):
 				open_idx.append(k)
 		var vals: Array = []
@@ -1195,30 +1265,33 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 			vals[j] = tmp
 		for k in open_idx.size():
 			cards[open_idx[k]] = vals[k]
-		for k in 4:
+		for k in total_cards:
 			flipped[k] = false
 		preview[0] = true
 		busy[0] = true
-		for k in 4:
+		preview_bar.value = 2.4
+		preview_bar.create_tween().tween_property(preview_bar, "value", 0.0, 2.0)
+		for k in total_cards:
 			render.call(k)
 		_later(again, 2.0, func() -> void:
 			preview[0] = false
 			busy[0] = false
-			for k in 4:
+			for k in total_cards:
 				render.call(k)
 		)
 	)
 
-	for ci in 4:
+	for ci in total_cards:
 		render.call(ci)
 
-	_later(grid, 1.8, func() -> void:
+	_later(grid, 2.4, func() -> void:
 		preview[0] = false
 		busy[0] = false
 		again.visible = true
-		for ci in 4:
+		for ci in total_cards:
 			render.call(ci)
 		prompt.text = "أين الزوج المطابق لـ %s؟" % element["label"]
+		Ui.say(prompt.text)
 	)
 	return root
 

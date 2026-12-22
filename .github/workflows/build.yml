@@ -34,6 +34,20 @@ jobs:
           grep -q 'export/android/java_sdk_path' "$SETTINGS" || echo "export/android/java_sdk_path = \"$JAVA_DIR\"" >> "$SETTINGS"
           cat "$SETTINGS" | grep -E "android|java" || true
 
+      - name: Signing from secrets (optional)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            mkdir -vp keystore
+            echo "$KEYSTORE_B64" | base64 -d > keystore/kids-godot.keystore
+            sed -i "s|^keystore/release_password=.*|keystore/release_password=\"$KEYSTORE_PASSWORD\"|" export_presets.cfg
+            echo "signing from secrets"
+          else
+            echo "no signing secrets; using the committed keystore"
+          fi
+
       - name: Export APK
         run: |
           mkdir -vp build

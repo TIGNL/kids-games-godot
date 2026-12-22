@@ -76,6 +76,7 @@ static var _voices_ready := false
 static var _ar_voice := ""
 static var _all_voices := 0
 static var _speaking := false
+static var _streams: Dictionary = {}
 static var last_spoken := ""
 static var voice_choice := ""
 const PRAISES := ["أحسنتِ!", "ما شاء الله!", "رائعة يا بطلة!", "ممتازة!", "أنتِ نجمة!", "أبدعتِ!"]
@@ -166,7 +167,11 @@ static func element_view(element: Dictionary, size: float) -> Control:
 		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var glyph := str(element["glyph"])
 		var ratio := 0.52 if glyph.length() > 1 else 0.72
-		var l := label(glyph, int(size * ratio), Color.html(str(element["color"])))
+		var gcol := Color.html(str(element["color"]))
+		# الألوان الفاتحة (أبيض، أصفر) تصعب قراءتها على الخلفية الفاتحة
+		if gcol.get_luminance() > 0.8:
+			gcol = gcol.darkened(0.4)
+		var l := label(glyph, int(size * ratio), gcol)
 		l.set_anchors_preset(Control.PRESET_FULL_RECT)
 		box.add_child(l)
 		return box
@@ -184,6 +189,7 @@ static func _ensure_voices() -> void:
 		return
 	var ar: Variant = DisplayServer.tts_get_voices_for_language("ar")
 	_all_voices = DisplayServer.tts_get_voices().size()
+	_ar_voice = ""
 	if voice_choice != "" and ar.has(voice_choice):
 		_ar_voice = voice_choice
 	elif ar.size() > 0:
@@ -313,6 +319,7 @@ static func flush_diag() -> void:
 ## يعيد فحص الأصوات عند فتح الإعدادات (قد يُثبَّت صوت عربي جديد أثناء التشغيل)
 static func reset_voices() -> void:
 	_voices_ready = false
+	_ar_voice = ""
 
 
 ## يختار صوت النطق من الأصوات المتاحة ("" = الافتراضي)
@@ -343,12 +350,17 @@ static func spring(node: Control) -> void:
 static func pop_in(node: Control, secs: float = 0.32, from_scale: float = 0.5) -> void:
 	if node == null or not is_instance_valid(node) or not node.is_inside_tree():
 		return
-	node.pivot_offset = node.size * 0.5
-	node.scale = Vector2(from_scale, from_scale)
 	node.modulate.a = 0.0
-	var tw := node.create_tween()
-	tw.tween_property(node, "scale", Vector2.ONE, secs).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(node, "modulate:a", 1.0, secs * 0.6)
+	# ننتظر استقرار الحجم حتى يكون محور التحجيم مركز العنصر لا زاويته
+	var start := func() -> void:
+		if not is_instance_valid(node):
+			return
+		node.pivot_offset = node.size * 0.5
+		node.scale = Vector2(from_scale, from_scale)
+		var tw := node.create_tween()
+		tw.tween_property(node, "scale", Vector2.ONE, secs).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(node, "modulate:a", 1.0, secs * 0.6)
+	start.call_deferred()
 
 
 ## يربط كل زر في الشجرة بالنبضة عند الضغط (مرة واحدة لكل زر)
@@ -368,9 +380,12 @@ static func sfx(parent: Node, sound: String, pitch: float = 1.0) -> void:
 		return
 	if sfx_volume <= 0.0:
 		return
-	var stream: AudioStream = load("res://assets/audio/%s.wav" % sound)
+	var stream: AudioStream = _streams.get(sound, null)
 	if stream == null:
-		return
+		stream = load("res://assets/audio/%s.wav" % sound)
+		if stream == null:
+			return
+		_streams[sound] = stream
 	var p := AudioStreamPlayer.new()
 	p.stream = stream
 	p.pitch_scale = clampf(pitch, 0.5, 2.0)

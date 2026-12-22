@@ -4,10 +4,10 @@ extends RefCounted
 ## كل محتوى التعلّم منقول من التطبيق الحالي (Compose) إلى Godot.
 
 const WORLDS := [
-	{"id": 1, "title": "الألوان", "subtitle": "تعلّمي الألوان", "emoji": "🎨", "color": "F44336"},
-	{"id": 2, "title": "الأشكال", "subtitle": "اكتشفي الأشكال", "emoji": "🔺", "color": "42A5F5"},
-	{"id": 3, "title": "الأرقام", "subtitle": "عدّي معي", "emoji": "123", "color": "FDD835"},
-	{"id": 4, "title": "الحروف", "subtitle": "حروفي العربية", "emoji": "أ", "color": "66BB6A"},
+	{"id": 1, "title": "الألوان", "subtitle": "تعلّمي الألوان", "color": "F44336"},
+	{"id": 2, "title": "الأشكال", "subtitle": "اكتشفي الأشكال", "color": "42A5F5"},
+	{"id": 3, "title": "الأرقام", "subtitle": "عدّي معي", "color": "FDD835"},
+	{"id": 4, "title": "الحروف", "subtitle": "حروفي العربية", "color": "66BB6A"},
 ]
 
 const NUMBER_NAMES := [
@@ -50,7 +50,7 @@ const LETTER_GROUPS := [
 	["ك", "ل", "م"],
 ]
 
-## أسماء الأشكال — تُرسم في ShapeDraw.gd
+## أسماء الأشكال
 const SHAPES := [
 	{"id": 1, "label": "الدائرة", "kind": "circle", "color": "EF5350"},
 	{"id": 2, "label": "المربع", "kind": "square", "color": "42A5F5"},
@@ -98,14 +98,19 @@ static func world_on(world: Dictionary) -> Color:
 	return Color("3E3A34") if world_color(world).get_luminance() > 0.6 else Color.WHITE
 
 
+static var _elements_cache := {}
+
+
 static func elements_for(world_id: int) -> Array:
+	if _elements_cache.has(world_id):
+		return (_elements_cache[world_id] as Array).duplicate()
+	var out: Array = []
 	match world_id:
 		1:
-			return COLOR_ELEMENTS.duplicate(true)
+			out = COLOR_ELEMENTS.duplicate(true)
 		2:
-			return SHAPES.duplicate(true)
+			out = SHAPES.duplicate(true)
 		3:
-			var out := []
 			for i in 10:
 				out.append({
 					"id": i + 1,
@@ -113,9 +118,7 @@ static func elements_for(world_id: int) -> Array:
 					"glyph": NUMBER_GLYPHS[i],
 					"color": NUMBER_COLORS[i],
 				})
-			return out
 		_:
-			var out := []
 			for i in LETTER_ALPHABET.size():
 				out.append({
 					"id": i + 1,
@@ -124,7 +127,8 @@ static func elements_for(world_id: int) -> Array:
 					"word": LETTER_WORDS[i],
 					"color": LETTER_COLORS[i % LETTER_COLORS.size()],
 				})
-			return out
+	_elements_cache[world_id] = out.duplicate(true)
+	return out
 
 
 ## عناصر مشتّتة (غير العنصر الصحيح) بترتيب ثابت لكل (عالم، عنصر، عدّاد)
@@ -175,11 +179,6 @@ static func options(world_id: int, element: Dictionary, count: int, seed_value: 
 		out[i] = out[j]
 		out[j] = tmp
 	return out
-
-
-## اسم العنصر للكلام: «الأحمر»، «الدائرة»، «ثلاثة»، «أ»
-static func say_label(element: Dictionary) -> String:
-	return element["label"]
 
 
 ## جملة سياقية عند النجاح: «أحسنتِ! هذا الشكل الدائرة»
