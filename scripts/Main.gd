@@ -107,6 +107,8 @@ var _in_settings := false
 var _preview_layer: Control = null
 var _settings_scroll := 0
 var _restoring_scroll := false
+var _idle_timer: Timer = null
+var _hello_label: Label = null
 var _map_root: Control = null
 var _map_scroll_control: ScrollContainer = null
 var _map_control: Control = null
@@ -138,6 +140,7 @@ var _settings_note := ""
 
 func _ready() -> void:
 	_load_progress()
+	_migrate_pin()
 	_apply_settings()
 	_session_stamp = Time.get_datetime_string_from_system(false, true)
 	_session_start = Time.get_ticks_msec()
@@ -181,6 +184,7 @@ func _apply_settings() -> void:
 	Ui.speech_rate = clampf(float(_progress.get_value("settings", "rate", 100)) / 100.0, 0.5, 2.0)
 	Ui.child_name = str(_progress.get_value("child", "name", ""))
 	Ui.voice_choice = str(_progress.get_value("settings", "voice", ""))
+	Ui.repeat_speech = bool(_progress.get_value("settings", "repeat", false))
 	_unlock_count = int(_progress.get_value("debug", "unlock_count", -1))
 	_folded = bool(_progress.get_value("ui", "folded", true))
 	_last_target = str(_progress.get_value("ui", "target", ""))
@@ -484,9 +488,11 @@ func _build_map() -> void:
 	)
 
 	# تحية قصيرة باسم الطفلة عند فتح التطبيق
-	if Ui.child_name != "":
-		var hello := Ui.label("مرحبًا يا %s" % Ui.child_name, 17, Ui.INK_SOFT)
-		col.add_child(hello)
+	var hello := Ui.label("مرحبًا يا %s" % Ui.child_name, 17, Ui.INK_SOFT)
+	hello.visible = Ui.child_name != ""
+	col.add_child(hello)
+	_hello_label = hello
+	if hello.visible:
 		var htw := hello.create_tween()
 		htw.tween_interval(4.0)
 		htw.tween_property(hello, "modulate:a", 0.0, 0.6)
@@ -956,6 +962,12 @@ func _refresh_map() -> void:
 		if bool(item["done"]):
 			done_n += 1
 	_map_fold.text = ("إظهار المنجز (%d)" % done_n) if _folded else "إخفاء المنجز"
+	# التحية تبقى صادقة إن تغيّر الاسم
+	if _hello_label != null and is_instance_valid(_hello_label):
+		if Ui.child_name == "":
+			_hello_label.visible = false
+		else:
+			_hello_label.text = "مرحبًا يا %s" % Ui.child_name
 	# الحلقة وزر الاستئناف
 	_map_ring.visible = target.x >= 1
 	if target.x >= 1:
@@ -1149,6 +1161,7 @@ func _build_level_screen() -> void:
 	idle.wait_time = 15.0
 	idle.autostart = true
 	root.add_child(idle)
+	_idle_timer = idle
 	idle.timeout.connect(func() -> void:
 		if _idle_count < 4 and Ui.last_spoken != "":
 			_idle_count += 1
@@ -1211,10 +1224,10 @@ func _on_game_done() -> void:
 	_save_progress()
 	if _game_index < _sequence.size():
 		_save_resume(_game_index)
-	_praise_word()
 	if _game_index >= _sequence.size():
 		_build_game()
 		return
+	_praise_word()
 	# تأخير قصير حتى لا تقطع تعليمة اللعبة التالية جملة النجاح
 	_build_token += 1
 	var token := _build_token
@@ -1257,6 +1270,9 @@ func _on_mistake() -> void:
 # ============ الاحتفال ============
 
 func _finish_level() -> void:
+	# لا تتكرر التعليمة فوق الاحتفال
+	if _idle_timer != null and is_instance_valid(_idle_timer):
+		_idle_timer.stop()
 	var first_time := _stars_for(_world, _level + 1) == 0
 	var big := first_time
 	for i in Content.elements_for(_world).size():
@@ -1546,7 +1562,21 @@ func _show_settings(keep_scroll: bool = false) -> void:
 			, 0.0, 100.0, 5.0, func(v: float) -> void: _save_setting("sfx", int(v))))
 			c.add_child(_slider_row("سرعة النطق", Ui.speech_rate * 100.0, func(v: float) -> void:
 				Ui.speech_rate = clampf(v / 100.0, 0.5, 2.0)
-			, 50.0, 150.0, 5.0, func(v: float) -> void: _save_setting("rate", int(v))))
+			, 50.0, 200.0, 5.0, func(v: float) -> void: _save_setting("rate", int(v))))
+			var repeat_row := HBoxContainer.new()
+			repeat_row.add_theme_constant_override("separation", 8)
+			c.add_child(repeat_row)
+			var repeat_label := Ui.label("تكرار النطق مرتين", 16)
+			repeat_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			repeat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			repeat_row.add_child(repeat_label)
+			var repeat_sw := Ui.Switch.new()
+			repeat_sw.set_on(Ui.repeat_speech)
+			repeat_row.add_child(repeat_sw)
+			repeat_sw.toggled.connect(func(on: bool) -> void:
+				Ui.repeat_speech = on
+				_save_setting("repeat", on)
+			)
 			var try_row := HBoxContainer.new()
 			try_row.add_theme_constant_override("separation", 10)
 			try_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -2052,7 +2082,7 @@ func _import_progress() -> void:
 
 func _apply_import(data: Dictionary) -> void:
 	# الرمز وحد اللعب لا يُستوردان ولا يُفقدان
-	var keep_parent = _progress.get_value("parent", "pin", null)
+	var keep_parent = _progress.get_value("parent", "pin_hash", null)
 	var keep_limit = _progress.get_value("limit", "minutes", null)
 	# أقسام معروفة فقط (والرمز لا يُستورد أبدًا)
 	var allowed := ["stars", "resume", "settings", "games", "child", "debug", "ui", "backup", "stats", "mixups", "sessions", "days"]
@@ -2071,7 +2101,7 @@ func _apply_import(data: Dictionary) -> void:
 				continue
 			fresh.set_value(str(section), str(key), v)
 	if keep_parent != null:
-		fresh.set_value("parent", "pin", keep_parent)
+		fresh.set_value("parent", "pin_hash", keep_parent)
 	if keep_limit != null:
 		fresh.set_value("limit", "minutes", keep_limit)
 	fresh.set_value("backup", "last_import", Time.get_datetime_string_from_system(false, true))
@@ -2203,8 +2233,7 @@ func _parent_settings(box: VBoxContainer) -> void:
 			_pin_pad.call_deferred("أعيدي الرمز الجديد", func(again: String) -> bool:
 				if again != first[0]:
 					return false
-				_progress.set_value("parent", "pin", again)
-				_save_progress()
+				_set_pin(again)
 				Ui.say("تم تغيير الرمز")
 				return true
 			)
@@ -2450,18 +2479,49 @@ func _close_rest() -> void:
 
 # ============ رمز الوالدين ============
 
-func _pin() -> String:
-	return str(_progress.get_value("parent", "pin", ""))
+func _pin_hash() -> String:
+	return str(_progress.get_value("parent", "pin_hash", ""))
+
+
+func _pin_ok(code: String) -> bool:
+	var h := _pin_hash()
+	return h == "" or code.sha256_text() == h
+
+
+func _set_pin(code: String) -> void:
+	if code == "":
+		_progress.erase_section_key("parent", "pin_hash")
+	else:
+		_progress.set_value("parent", "pin_hash", code.sha256_text())
+	_save_progress()
+
+
+## يهاجر الرمز القديم النصي ويتجاهل بصمة تالفة حتى لا تُقفل البوابة
+func _migrate_pin() -> void:
+	if _progress.has_section_key("parent", "pin"):
+		var old := str(_progress.get_value("parent", "pin", ""))
+		if old.length() == 4:
+			_progress.set_value("parent", "pin_hash", old.sha256_text())
+		_progress.erase_section_key("parent", "pin")
+	var h := _pin_hash()
+	if h != "":
+		var ok := h.length() == 64
+		for ch in h:
+			if not "0123456789abcdef".contains(ch):
+				ok = false
+		if not ok:
+			_progress.erase_section_key("parent", "pin_hash")
+	_save_progress()
 
 
 ## يطلب الرمز ثم ينفّذ ما بعد النجاح (في كل محاولة فتح)
 func _ask_pin(on_ok: Callable) -> void:
 	# بلا رمز مضبوط لا يوجد ما يُقفل
-	if _pin() == "":
+	if _pin_hash() == "":
 		on_ok.call()
 		return
 	_pin_pad("للوالدين فقط", func(code: String) -> bool:
-		if code == _pin():
+		if _pin_ok(code):
 			on_ok.call()
 			return true
 		return false
@@ -2617,8 +2677,7 @@ func _pin_pad(title: String, check: Callable, allow_forgot: bool = false) -> voi
 			forgot_hold.stop()
 		)
 		forgot_hold.timeout.connect(func() -> void:
-			_progress.set_value("parent", "pin", "")
-			_save_progress()
+			_set_pin("")
 			Ui.say("أُزيل الرمز")
 			_finish_pin()
 		)

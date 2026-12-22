@@ -117,7 +117,9 @@ func react(id: int) -> bool:
 			var fi := id - 5
 			if fi < _flowers.size():
 				_flowers[fi] = PULSE
-			Ui.say("الزهرة")
+			# اسم اللون يعلّم لونًا إضافيًا بلا شاشة
+			var cname := "الوردية" if fi % 2 == 0 else "البنفسجية"
+			Ui.say("الزهرة %s" % cname)
 			Ui.sfx(self, "sparkle", 1.35)
 	return true
 

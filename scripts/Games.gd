@@ -116,6 +116,14 @@ class ConfettiView extends Control:
 				"r": rng.randf_range(5.0, 10.0),
 				"delay": rng.randf_range(0.0, 0.30),
 			}
+			# حساب الرسم الثابت مرة واحدة عند الانطلاق
+			if kind == "shape":
+				piece["pts"] = _shape_points(shape, float(piece["r"]) * 1.2)
+			elif kind == "glyph":
+				var gf := Ui.font()
+				var gsz := gf.get_string_size(str(piece["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(piece["fs"]))
+				piece["gx"] = gsz.x
+				piece["gy"] = gsz.y
 			pieces.append(piece)
 		set_process(true)
 		queue_redraw()
@@ -171,14 +179,10 @@ class ConfettiView extends Control:
 					draw_circle(Vector2.ZERO, float(p["r"]), col)
 				"shape":
 					draw_set_transform(pos, rot, Vector2.ONE)
-					draw_colored_polygon(_shape_points(str(p["shape"]), float(p["r"]) * 1.2), col)
+					draw_colored_polygon(p["pts"], col)
 				"glyph":
 					draw_set_transform(pos, rot, Vector2.ONE)
-					var gf := Ui.font()
-					var gtext := str(p["text"])
-					var gfs := int(p["fs"])
-					var gsz := gf.get_string_size(gtext, HORIZONTAL_ALIGNMENT_LEFT, -1, gfs)
-					draw_string(gf, Vector2(-gsz.x * 0.5, gsz.y * 0.36), gtext, HORIZONTAL_ALIGNMENT_LEFT, -1, gfs, col)
+					draw_string(Ui.font(), Vector2(-float(p["gx"]) * 0.5, float(p["gy"]) * 0.36), str(p["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(p["fs"]), col)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	## أشكال القطع الصغيرة (نفس أسماء Content.SHAPES)
@@ -428,7 +432,7 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 				_burst(fx, hit, element)
 				_later(b, 0.8, on_done)
 			else:
-				Ui.say(opt["label"])
+				Ui.say("هذه %s، أين %s؟" % [opt["label"], element["label"]])
 				on_mistake.call()
 				_mark_wrong_flash(b)
 				var cb: Control = null
@@ -594,6 +598,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 								if correct_tiles.size() > 0:
 									ct = correct_tiles[0]
 								_hint(ct, [])
+								Ui.say("أين %s؟" % element["label"])
 								on_mistake.call()
 						)
 			elif ev is InputEventScreenDrag and state["dragging"] and int(state["active"]) == idx:
@@ -1050,6 +1055,7 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			else:
 				# خاطئ: لا تُفرقع، بل تهرب أسرع مع كل ضغطة
 				Ui.sfx(b, "pop", 0.6)
+				Ui.say(str(el["label"]))
 				on_mistake.call()
 				var dir := 1.0 if b.base_x < (box.size.x - b.size.x) * 0.5 else -1.0
 				if rng.randf() < 0.25:

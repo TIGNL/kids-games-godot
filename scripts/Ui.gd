@@ -69,6 +69,7 @@ static var speech_volume := 90
 static var speech_rate := 1.0
 static var sfx_volume := 1.0
 static var child_name := ""
+static var repeat_speech := false
 static var _diag: Array = []
 static var _pending_diag: Array = []
 static var _last_praise := -1
@@ -126,15 +127,20 @@ static func button(text: String, color: Color, text_color: Color = Color.WHITE, 
 	for key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_disabled_color"]:
 		b.add_theme_color_override(key, text_color)
 	var normal := flat(color, 24)
-	normal.content_margin_left = 22
-	normal.content_margin_right = 22
-	normal.content_margin_top = 10
-	normal.content_margin_bottom = 10
+	var hover := flat(color.lightened(0.05), 24)
+	var pressed := flat(color.darkened(0.1), 24)
+	var disabled := flat(color.darkened(0.2), 24)
+	# هوامش موحّدة في كل الحالات حتى لا يقفز النص عند اللمس
+	for sb in [normal, hover, pressed, disabled]:
+		sb.content_margin_left = 22
+		sb.content_margin_right = 22
+		sb.content_margin_top = 10
+		sb.content_margin_bottom = 10
 	b.add_theme_stylebox_override("normal", normal)
-	b.add_theme_stylebox_override("hover", flat(color.lightened(0.05), 24))
-	b.add_theme_stylebox_override("pressed", flat(color.darkened(0.1), 24))
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("pressed", pressed)
 	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	b.add_theme_stylebox_override("disabled", flat(color.darkened(0.2), 24))
+	b.add_theme_stylebox_override("disabled", disabled)
 	return b
 
 
@@ -204,6 +210,9 @@ static func say(text: String) -> void:
 		_utterance += 1
 		_speaking = true
 		DisplayServer.tts_speak(text, _ar_voice, clampi(speech_volume, 0, 100), 1.0, clampf(speech_rate, 0.5, 2.0), _utterance, true)
+		if repeat_speech:
+			_utterance += 1
+			DisplayServer.tts_speak(text, _ar_voice, clampi(speech_volume, 0, 100), 1.0, clampf(speech_rate, 0.5, 2.0), _utterance, false)
 	var line := "%s | %s | ar=%s all=%d" % [Time.get_time_string_from_system(), text, _ar_voice if _ar_voice != "" else "none", _all_voices]
 	_diag.append(line)
 	if _diag.size() > 100:
@@ -242,11 +251,28 @@ static func hum(ms: int = 10) -> void:
 	Input.vibrate_handheld(clampi(ms, 1, 400))
 
 
+## خط صغير تحت النص يدل أنه يُنطق عند لمسه
+static func _speak_cue(node: Control) -> void:
+	if node.has_meta("speak_cue"):
+		return
+	node.set_meta("speak_cue", true)
+	var cue := Panel.new()
+	cue.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cue.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	cue.offset_left = -9
+	cue.offset_right = 9
+	cue.offset_top = -4
+	cue.offset_bottom = -1
+	cue.add_theme_stylebox_override("panel", flat(Color(INK.r, INK.g, INK.b, 0.22), 2))
+	node.add_child(cue)
+
+
 ## يجعل عنصرًا يعيد نطق نصه عند اللمس
 static func speakable(node: Control, text: String) -> void:
 	if node == null:
 		return
 	node.mouse_filter = Control.MOUSE_FILTER_STOP
+	_speak_cue(node)
 	node.gui_input.connect(func(ev: InputEvent) -> void:
 		var touched := false
 		if ev is InputEventScreenTouch:
@@ -264,6 +290,7 @@ static func speakable_live(node: Control, text_of: Callable) -> void:
 	if node == null:
 		return
 	node.mouse_filter = Control.MOUSE_FILTER_STOP
+	_speak_cue(node)
 	node.gui_input.connect(func(ev: InputEvent) -> void:
 		var touched := false
 		if ev is InputEventScreenTouch:
