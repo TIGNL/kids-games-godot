@@ -575,7 +575,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 								on_mistake.call()
 						)
 			elif ev is InputEventScreenDrag and state["dragging"] and int(state["active"]) == idx:
-				tile.position = (tile.position + (ev as InputEventScreenDrag).relative).clamp(Vector2.ZERO, board.size - tile.size)
+				tile.position += (ev as InputEventScreenDrag).relative
 		)
 
 	var layout := func() -> void:
@@ -848,14 +848,35 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 
 # ============ 4+5) البالونات وفقاعات الصابون ============
 
+## بالون/فقاعة تطفو صاعدة من الأسفل وتتمايل، وتهرب عند ضغطها إن كانت خاطئة
+class Floater extends Button:
+	var speed := 42.0
+	var sway_amp := 10.0
+	var sway_speed := 1.5
+	var phase := 0.0
+	var base_x := 0.0
+	var t := 0.0
+	var on_gone: Callable = Callable()
+
+	func _ready() -> void:
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		t += delta
+		position.y -= speed * delta
+		position.x = base_x + sin(t * sway_speed + phase) * sway_amp
+		if position.y < -size.y - 30.0:
+			set_process(false)
+			if on_gone.is_valid():
+				on_gone.call()
+			queue_free()
+
+
 static func _floating_game(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, style: String, fx: Control = null) -> Control:
 	var is_balloon := style == "balloon"
-	if is_balloon:
-		Ui.say("انقري كل البالونات واحدة واحدة")
-	else:
-		Ui.say("انقري كل فقاعات %s" % element["label"])
 	var world := Content.world_of(world_id)
 	var world_color := Content.world_color(world)
+	var els := Content.elements_for(world_id)
 
 	var root := _column(8)
 	var prompt_text := "انقري كل البالونات" if is_balloon else "انقري كل فقاعات %s" % element["label"]
@@ -868,46 +889,41 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 	var box := Control.new()
 	box.custom_minimum_size = Vector2(0, 340)
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(box)
 
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
-	var wrong_els: Array = []
-	if is_balloon:
-		wrong_els = Content.distractors(world_id, int(element["id"]), 2, randi())
-	# مواضع متباعدة تضمن أن كل عنصر مرئي وقابل للنقر
-	var slots: Array = []
-	if is_balloon:
-		slots = [Vector2(0.05, 0.02), Vector2(0.38, 0.0), Vector2(0.68, 0.04), Vector2(0.18, 0.34), Vector2(0.52, 0.32), Vector2(0.33, 0.66)]
-	else:
-		slots = [Vector2(0.05, 0.04), Vector2(0.38, 0.02), Vector2(0.68, 0.08), Vector2(0.16, 0.44), Vector2(0.52, 0.42)]
-	var entries: Array = []
 	var popped := [0]
+	var live: Array = []
+	var done := [false]
+	var spawn_timer := Timer.new()
+	spawn_timer.wait_time = 0.9
+	spawn_timer.autostart = true
+	box.add_child(spawn_timer)
 
-	for i in slots.size():
-		var el: Dictionary = element
-		if is_balloon and i >= FIVE:
-			el = wrong_els[i - FIVE]
-		var spot: Vector2 = slots[i]
-		var xf: float = spot.x
-		var yf: float = spot.y
-		var phase: float = rng.randf() * 6.28
-		var b := Button.new()
+	var spawn := func() -> void:
+		if done[0] or live.size() >= 9:
+			return
+		var el: Dictionary = _weighted_element(els, element, rng)
+		var phase: float = rng.randf() * TAU
+		var b := Floater.new()
 		b.focus_mode = Control.FOCUS_NONE
 		for key in ["normal", "hover", "pressed", "focus"]:
 			b.add_theme_stylebox_override(key, StyleBoxEmpty.new())
-		var visual := Control.new()
-		visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		b.add_child(visual)
-
+		b.phase = phase
+		b.sway_amp = rng.randf_range(6.0, 14.0)
+		b.sway_speed = rng.randf_range(1.0, 1.8)
+		b.speed = rng.randf_range(34.0, 46.0)
 		if is_balloon:
 			b.custom_minimum_size = Vector2(78, 132)
 			b.size = Vector2(78, 132)
+			var visual := Control.new()
 			visual.size = Vector2(78, 132)
-			visual.pivot_offset = Vector2(39, 66)
+			visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.add_child(visual)
 			var body := Panel.new()
-			body.position = Vector2.ZERO
 			body.size = Vector2(78, 92)
 			body.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			body.add_theme_stylebox_override("panel", Ui.flat(Color(world_color.r, world_color.g, world_color.b, 0.92), 46, 4, Color(1, 1, 1, 0.75)))
@@ -923,7 +939,6 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			var knot := Panel.new()
 			knot.position = Vector2(33.5, 92)
 			knot.size = Vector2(11, 11)
-			knot.pivot_offset = Vector2(5.5, 5.5)
 			knot.rotation = deg_to_rad(45.0)
 			knot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			knot.add_theme_stylebox_override("panel", Ui.flat(world_color, 2))
@@ -934,19 +949,14 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			string.color = Color(0.741, 0.722, 0.690, 0.7)
 			string.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			visual.add_child(string)
-
-			var t: float = fposmod(i * 0.2 + phase * 0.05, 1.0)
-			var breathe: float = 0.93 + 0.11 * sin(phase * 1.7)
-			var sway: float = sin(phase) * 34.0
-			visual.scale = Vector2(breathe, breathe)
-			visual.rotation = deg_to_rad(sway * 0.38)
 		else:
 			b.custom_minimum_size = Vector2(92, 92)
 			b.size = Vector2(92, 92)
+			var visual := Control.new()
 			visual.size = Vector2(92, 92)
-			visual.pivot_offset = Vector2(46, 46)
+			visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.add_child(visual)
 			var bubble := Panel.new()
-			bubble.position = Vector2.ZERO
 			bubble.size = Vector2(92, 92)
 			bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			bubble.add_theme_stylebox_override("panel", Ui.flat(Color(0.702, 0.898, 0.988, 0.35), 46, 3, Color(1, 1, 1, 0.6)))
@@ -962,74 +972,70 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			var hl2 := Ui.circle(Color(1, 1, 1, 0.40), 8)
 			hl2.position = Vector2(42, 36)
 			bubble.add_child(hl2)
-
-			var t: float = fposmod(i * 0.2 + phase * 0.05, 1.0)
-			var breathe: float = 0.90 + 0.12 * sin(phase)
-			visual.scale = Vector2(breathe, breathe)
-			visual.rotation = deg_to_rad(sin(phase) * 14.0)
-
-		# تحويم بطيء يجعلها تبدو طافية
-		var bob := visual.create_tween()
-		bob.set_loops()
-		var amp := 8.0 if is_balloon else 5.0
-		var dur := 1.5 + phase * 0.12
-		bob.tween_property(visual, "position:y", -amp, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-		bob.tween_property(visual, "position:y", 0.0, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		box.add_child(b)
-		var idx := i
-		var is_right := int(el["id"]) == int(element["id"])
-		b.pressed.connect(func() -> void:
-			if not b.visible or bool(b.get_meta("popped", false)):
-				return
-			if not is_right:
-				# ليست البالونة المطلوبة: تلميح لطيف بلا اختفاء
-				Ui.sfx(b, "pop", 0.7)
-				var bx := b.position.x
-				var shake := b.create_tween()
-				shake.tween_property(b, "position:x", bx + 6.0, 0.05)
-				shake.tween_property(b, "position:x", bx - 6.0, 0.05)
-				shake.tween_property(b, "position:x", bx, 0.05)
-				return
-			b.set_meta("popped", true)
-			popped[0] += 1
-			# للفقاعة انفجار أخف من فرقعة البالون
-			Ui.sfx(b, "pop", 1.0 if is_balloon else 1.35)
-			# أثر قصير قبل الإخفاء: تكبير وتلاشٍ
-			var pop_tw := visual.create_tween()
-			pop_tw.tween_property(visual, "scale", visual.scale * 1.3, 0.12)
-			pop_tw.parallel().tween_property(b, "modulate:a", 0.0, 0.2)
-			pop_tw.tween_callback(func() -> void: b.visible = false)
-			counter.text = "%d / 5" % popped[0]
-			counter.add_theme_color_override("font_color", Color("4CAF50") if popped[0] >= 5 else world_color)
-			_burst(fx, b.get_global_rect().get_center(), element)
-			if popped[0] >= 5:
-				Ui.say(Content.success_line(world_id, element))
-				_later(b, 0.4, on_done)
-		)
-		entries.append({"button": b, "xf": xf, "yf": yf, "phase": phase})
-
-	var layout := func() -> void:
 		var w := box.size.x
 		var h := box.size.y
 		if w <= 0.0:
-			return
+			w = 330.0
 		if h <= 0.0:
 			h = 340.0
-		for i in entries.size():
-			var en: Dictionary = entries[i]
-			var bt: Button = en["button"]
-			var xf: float = en["xf"]
-			var yf: float = en["yf"]
-			var phase: float = en["phase"]
-			if is_balloon:
-				var sway: float = sin(phase) * 10.0
-				bt.position = Vector2(xf * w + sway, yf * h)
+		b.base_x = rng.randf_range(2.0, maxf(2.0, w - b.size.x - 2.0))
+		b.position = Vector2(b.base_x, h - 4.0)
+		live.append(b)
+		var is_right := int(el["id"]) == int(element["id"])
+		b.on_gone = func() -> void: live.erase(b)
+		b.pressed.connect(func() -> void:
+			if done[0]:
+				return
+			if is_right:
+				popped[0] += 1
+				Ui.sfx(b, "pop", 1.0 if is_balloon else 1.35)
+				_burst(fx, b.get_global_rect().get_center(), element)
+				counter.text = "%d / 5" % popped[0]
+				counter.add_theme_color_override("font_color", Color("4CAF50") if popped[0] >= 5 else world_color)
+				live.erase(b)
+				b.set_process(false)
+				# أثر قصير قبل الإخفاء
+				var vis: Control = b.get_child(0)
+				var pop_tw := vis.create_tween()
+				pop_tw.tween_property(vis, "scale", vis.scale * 1.3, 0.12)
+				pop_tw.parallel().tween_property(b, "modulate:a", 0.0, 0.18)
+				pop_tw.tween_callback(func() -> void: b.queue_free())
+				if popped[0] >= 5:
+					done[0] = true
+					spawn_timer.stop()
+					Ui.say(Content.success_line(world_id, element))
+					_later(box, 0.6, on_done)
 			else:
-				var wobble: float = sin(phase) * 8.0
-				bt.position = Vector2(xf * w + wobble, yf * h)
-	box.resized.connect(layout)
-	layout.call_deferred()
+				# خاطئ: لا تُفرقع، بل تهرب أسرع مع كل ضغطة
+				Ui.sfx(b, "pop", 0.6)
+				on_mistake.call()
+				var dir := 1.0 if b.base_x < (box.size.x - b.size.x) * 0.5 else -1.0
+				if rng.randf() < 0.25:
+					dir = 0.0
+				b.base_x = clampf(b.base_x + dir * 46.0, 0.0, maxf(0.0, box.size.x - b.size.x))
+				b.speed *= 1.5
+				b.sway_speed *= 1.3
+				b.sway_amp = minf(b.sway_amp + 8.0, 46.0)
+		)
+	spawn_timer.timeout.connect(spawn)
+	spawn.call()
+	spawn.call()
 	return root
+
+
+## اختيار عنصر لبالون: عنصر المستوى الحالي بضعف احتمال كل عنصر آخر
+static func _weighted_element(els: Array, element: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	var others: Array = []
+	for e in els:
+		if int(e["id"]) != int(element["id"]):
+			others.append(e)
+	if others.is_empty():
+		return element
+	var r := rng.randf() * (2.0 + float(others.size()))
+	if r < 2.0:
+		return element
+	return others[mini(int(r - 2.0), others.size() - 1)]
 
 
 # ============ 6) ذاكرة البطاقات (معاينة سريعة) ============
@@ -1172,6 +1178,25 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 	again.pressed.connect(func() -> void:
 		if bool(busy[0]) or bool(preview[0]):
 			return
+		# خلط البطاقات غير المطابقة ثم معاينة جديدة: إعادة محاولة لا مساعدة على الغش
+		var open_idx: Array = []
+		for k in 4:
+			if not bool(matched[k]):
+				open_idx.append(k)
+		var vals: Array = []
+		for k in open_idx:
+			vals.append(cards[k])
+		var rng2 := RandomNumberGenerator.new()
+		rng2.randomize()
+		for i in range(vals.size() - 1, 0, -1):
+			var j := rng2.randi_range(0, i)
+			var tmp = vals[i]
+			vals[i] = vals[j]
+			vals[j] = tmp
+		for k in open_idx.size():
+			cards[open_idx[k]] = vals[k]
+		for k in 4:
+			flipped[k] = false
 		preview[0] = true
 		busy[0] = true
 		for k in 4:

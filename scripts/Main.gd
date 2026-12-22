@@ -739,6 +739,11 @@ func _build_map() -> void:
 				y += NODE_STEP
 		path.points = pts
 		path.queue_redraw()
+		var bands: Array = []
+		for hd in headers:
+			var hn: Control = hd["node"]
+			bands.append(Vector2(hn.position.y, hn.position.y + hn.size.y))
+		scenery.reserved = bands
 		if not placed[0]:
 			placed[0] = true
 			if follow and cur_py[0] >= 0.0:

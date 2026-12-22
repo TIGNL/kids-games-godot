@@ -11,6 +11,20 @@ var _sun := 0.0
 var _clouds: Array = []
 var _tree := 0.0
 var _flowers: Array = []
+## نطاقات محجوزة (بداية، نهاية) لعناوين العوالم: لا تُرسم الزخارف تحتها
+var reserved: Array = []
+
+
+## يدفع الإحداثي الرأسي خارج نطاقات العناوين
+func _clear_y(y: float) -> float:
+	var out := y
+	for pass_i in 3:
+		for band in reserved:
+			var a := float(band.x) - 30.0
+			var b := float(band.y) + 30.0
+			if out > a and out < b:
+				out = b
+	return out
 
 
 func _ready() -> void:
@@ -41,18 +55,18 @@ func _ensure() -> void:
 # ============ المواقع (مشتركة بين الرسم واللمس) ============
 
 func _sun_pos() -> Vector2:
-	return Vector2(size.x - 40.0, 46.0)
+	return Vector2(size.x - 40.0, _clear_y(46.0))
 
 
 func _cloud_pos(i: int) -> Vector2:
 	var drift := sin(t * 0.5 + i * 2.1) * 14.0
 	var xs := [62.0, size.x - 78.0, 84.0]
 	var ys := [186.0, 352.0, 566.0]
-	return Vector2(float(xs[i % 3]) + drift, float(ys[i % 3]))
+	return Vector2(float(xs[i % 3]) + drift, _clear_y(float(ys[i % 3])))
 
 
 func _tree_pos() -> Vector2:
-	return Vector2(34.0, 430.0)
+	return Vector2(34.0, _clear_y(430.0))
 
 
 func _flower_count() -> int:
@@ -62,7 +76,7 @@ func _flower_count() -> int:
 func _flower_pos(i: int) -> Vector2:
 	var y := 130.0 + i * 190.0
 	var x := 16.0 if i % 2 == 0 else size.x - 16.0
-	return Vector2(x, y)
+	return Vector2(x, _clear_y(y))
 
 
 # ============ اللمس ============
