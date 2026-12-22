@@ -234,17 +234,14 @@ func _bank_time() -> void:
 ## أي لمسة جديدة تقطع النطق السابق، وزر الرجوع يفتح الإيقاف بدل الخروج المفاجئ
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
-		_idle_count = 0
 		if _idle_timer != null and is_instance_valid(_idle_timer):
 			_idle_timer.start()
 		Ui.stop_speech()
 	elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
-		_idle_count = 0
 		if _idle_timer != null and is_instance_valid(_idle_timer):
 			_idle_timer.start()
 		Ui.stop_speech()
 	elif event is InputEventScreenDrag:
-		_idle_count = 0
 		if _idle_timer != null and is_instance_valid(_idle_timer):
 			_idle_timer.start()
 	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo:
@@ -845,7 +842,6 @@ func _build_map() -> void:
 						_start_level(int(item["world"]), int(item["level"]))
 					elif _stars_for(int(item["world"]), int(item["level"]) + 1) > 0:
 						Ui.sfx(self, "pop")
-						Ui.say("أحسنتِ، هذا المستوى منجز")
 					else:
 						Ui.sfx(self, "pop", 0.8)
 						Ui.say("أكملي المستوى السابق أولًا")
@@ -1523,7 +1519,7 @@ func _show_pause() -> void:
 	var replay := _icon_button("أعيدي المستوى", "replay", Color.WHITE, Ui.SKY, 16)
 	replay.custom_minimum_size = Vector2(190, 38)
 	col.add_child(replay)
-	_confirm(replay, _replay_level)
+	replay.pressed.connect(_replay_level)
 	var exit := _icon_button("خروج", "arrow", Color("EFE8DE"), Ui.INK_SOFT, 20)
 	exit.custom_minimum_size = Vector2(190, 46)
 	col.add_child(exit)

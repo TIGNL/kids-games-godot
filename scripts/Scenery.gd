@@ -23,8 +23,7 @@ func _clear_y(y: float) -> float:
 			var a := float(band.x) - 30.0
 			var b := float(band.y) + 30.0
 			if out > a and out < b:
-				# لا ندفعها خارج الخريطة: نلفّها فوق النطاق بدل ذلك
-				out = b if b < size.y - 40.0 else a - 40.0
+				out = b
 	return out
 
 
