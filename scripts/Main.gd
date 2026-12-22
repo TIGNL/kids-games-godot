@@ -137,6 +137,7 @@ var _build_token := 0
 var _idle_count := 0
 var _rest_at := -1
 var _levels_info: Label = null
+var _levels_steps: Array = []
 var _settings_scroll_control: ScrollContainer = null
 var _settings_note := ""
 
@@ -1922,6 +1923,7 @@ func _move_game(from: int, to: int) -> void:
 
 
 func _level_settings(box: VBoxContainer) -> void:
+	_levels_steps = []
 	var total := _total_levels()
 	var info := Ui.label("المفتوح: %d من %d" % [_effective_unlock_count(), total], 16, Ui.INK)
 	_levels_info = info
@@ -1939,8 +1941,8 @@ func _level_settings(box: VBoxContainer) -> void:
 			text = "\u200E" + ("+" if d > 0 else "-") + "عالم"
 		var step := _mini_button(text)
 		step.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		step.disabled = next == opened
 		steps.add_child(step)
+		_levels_steps.append({"button": step, "delta": d})
 		step.pressed.connect(func() -> void:
 			var cur := _effective_unlock_count()
 			if absi(d) == total:
@@ -1948,6 +1950,7 @@ func _level_settings(box: VBoxContainer) -> void:
 			else:
 				_set_unlock_count(cur + d)
 		)
+	_update_level_steps()
 
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 8)
@@ -2016,6 +2019,21 @@ func _set_unlock_count(n: int) -> void:
 	# تحديث في المكان بدل إعادة بناء الصفحة
 	if _levels_info != null and is_instance_valid(_levels_info):
 		_levels_info.text = "المفتوح: %d من %d" % [_effective_unlock_count(), _total_levels()]
+	_update_level_steps()
+
+
+## تعطيل أزرار الزيادة عند الحد
+func _update_level_steps() -> void:
+	var cur := _effective_unlock_count()
+	for it in _levels_steps:
+		var b: Button = it["button"]
+		if not is_instance_valid(b):
+			continue
+		var d: int = it["delta"]
+		var nxt := cur + d
+		if absi(d) == _total_levels():
+			nxt = _world_step(cur, 1 if d > 0 else -1)
+		b.disabled = nxt == cur
 
 
 ## إعادة ضبط تقدّم المستويات كلها (يبقي الإعدادات والإحصاءات)
