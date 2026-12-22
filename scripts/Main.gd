@@ -125,17 +125,16 @@ var _current_node_y := -1.0
 var _last_target := ""
 var _map_armed := false
 var _load_failed := false
+var _echo_mode := false
 var _dot_buttons: Array = []
 var _resume_fade_token := 0
 var _toast_node: Control = null
-var _rest_layer: Control = null
 var _pending_import: Dictionary = {}
 var _session_stamp := ""
 var _session_secs := 0
 var _session_games := 0
 var _build_token := 0
 var _idle_count := 0
-var _rest_at := -1
 var _levels_info: Label = null
 var _levels_steps: Array = []
 var _settings_scroll_control: ScrollContainer = null
@@ -198,6 +197,7 @@ func _apply_settings() -> void:
 	Ui.child_name = str(_progress.get_value("child", "name", ""))
 	Ui.voice_choice = str(_progress.get_value("settings", "voice", ""))
 	Ui.repeat_speech = bool(_progress.get_value("settings", "repeat", false))
+	_echo_mode = bool(_progress.get_value("settings", "echo", false))
 	_unlock_count = int(_progress.get_value("debug", "unlock_count", -1))
 	_folded = bool(_progress.get_value("ui", "folded", true))
 	_last_target = str(_progress.get_value("ui", "target", ""))
@@ -221,8 +221,6 @@ func _bank_time() -> void:
 	_progress.set_value("stats", "seconds", total)
 	_progress.set_value("sessions", _session_stamp, "%d|%d" % [int(_session_secs / 60), _session_games])
 	# إجمالي اليوم مستقل حتى لا تتأثر به حذف الجلسات القديمة
-	var today := Time.get_date_string_from_system()
-	_progress.set_value("days", today, int(_progress.get_value("days", today, 0)) + secs)
 	var keys := _progress.get_section_keys("sessions")
 	if keys.size() > 12:
 		keys.sort()
@@ -275,9 +273,6 @@ func _notification(what: int) -> void:
 func _on_back() -> void:
 	if _pin_layer != null and is_instance_valid(_pin_layer):
 		_finish_pin()
-		return
-	if _rest_layer != null and is_instance_valid(_rest_layer):
-		_ask_pin(_close_rest)
 		return
 	if _preview_layer != null and is_instance_valid(_preview_layer):
 		_close_preview()
@@ -451,10 +446,6 @@ func _show_map() -> void:
 	else:
 		_refresh_map()
 	_set_screen(_map_root)
-	# يُعاد الفحص عند كل عودة، وتظهر الاستراحة كل 10 دقائق إضافية بعد الحد
-	if _limit_minutes() > 0 and _today_minutes() >= _limit_minutes() and (_rest_at < 0 or _today_minutes() >= _rest_at + 10):
-		_rest_at = _today_minutes()
-		_show_rest()
 
 
 ## يبني الخريطة مرة واحدة فقط، ثم تُحدَّث في مكانها وتُعاد للاستخدام
@@ -1205,6 +1196,14 @@ func _build_level_screen() -> void:
 	_game_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	col.add_child(_game_area)
 
+	# إعادة اللعبة الحالية أسفل شاشة الألعاب نفسها
+	var replay_row := CenterContainer.new()
+	col.add_child(replay_row)
+	var replay_btn := _icon_button("أعيدي اللعبة", "replay", Color.WHITE, Ui.INK_SOFT, 14)
+	replay_btn.custom_minimum_size = Vector2(170, 34)
+	replay_row.add_child(replay_btn)
+	replay_btn.pressed.connect(_build_game)
+
 	# طبقة المؤثرات فوق كل شيء (قصاصات الاحتفال) ولا تعترض اللمس
 	_fx = Control.new()
 	_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1268,6 +1267,54 @@ func _build_game() -> void:
 	Ui.spring_buttons(game)
 	Ui.pop_in.call_deferred(game, 0.3, 0.7)
 	_refresh_top()
+	if _echo_mode:
+		_show_echo()
+
+
+## نمط الترديد: ينطق العنصر ثم يترك مهلة لتردده الطفلة
+func _show_echo() -> void:
+	var overlay := Control.new()
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.layout_direction = Control.LAYOUT_DIRECTION_RTL
+	var dim := ColorRect.new()
+	dim.color = Color(Ui.CREAM.r, Ui.CREAM.g, Ui.CREAM.b, 0.96)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(center)
+	var col := VBoxContainer.new()
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", 14)
+	center.add_child(col)
+	col.add_child(Ui.element_view(_element, 140))
+	var phrase := "رددي معي، قولي: %s" % _element["label"]
+	if Ui.child_name != "":
+		phrase = "رددي معي يا %s، قولي: %s" % [Ui.child_name, _element["label"]]
+	col.add_child(Ui.label(phrase, 22))
+	col.add_child(Ui.label(_element["label"], 30, Content.world_ink(Content.world_of(_world))))
+	Ui.say(phrase)
+	add_child(overlay)
+	if _game_area != null and is_instance_valid(_game_area):
+		_game_area.process_mode = Node.PROCESS_MODE_DISABLED
+	var end := func() -> void:
+		if not is_instance_valid(overlay):
+			return
+		if _game_area != null and is_instance_valid(_game_area):
+			_game_area.process_mode = Node.PROCESS_MODE_INHERIT
+		overlay.queue_free()
+	var t := Timer.new()
+	t.wait_time = 3.2
+	t.one_shot = true
+	overlay.add_child(t)
+	t.timeout.connect(end)
+	t.start()
+	overlay.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed:
+			end.call()
+	)
 
 
 func _on_game_done() -> void:
@@ -1884,6 +1931,22 @@ func _game_settings(box: VBoxContainer) -> void:
 		)
 
 
+	var echo_row := HBoxContainer.new()
+	echo_row.add_theme_constant_override("separation", 8)
+	box.add_child(echo_row)
+	var echo_label := Ui.label("نمط الترديد (نطق ثم مهلة للترديد)", 16)
+	echo_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	echo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	echo_row.add_child(echo_label)
+	var echo_sw := Ui.Switch.new()
+	echo_sw.set_on(_echo_mode)
+	echo_row.add_child(echo_sw)
+	echo_sw.toggled.connect(func(on: bool) -> void:
+		_echo_mode = on
+		_save_setting("echo", on)
+	)
+
+
 func _set_game_enabled(id: String, on: bool) -> bool:
 	var off := _disabled_games()
 	if on:
@@ -2163,7 +2226,7 @@ func _import_progress() -> void:
 			return
 		# لا معاينة لنص لا يحوي شيئًا معروفًا (كي لا يمحو التقدّم)
 		var known := 0
-		for sec in ["stars", "resume", "settings", "games", "child", "ui", "stats", "mixups", "sessions", "days"]:
+		for sec in ["stars", "resume", "settings", "games", "child", "ui", "stats", "mixups", "sessions"]:
 			if data.has(sec):
 				known += 1
 		if known == 0:
@@ -2191,7 +2254,7 @@ func _apply_import(data: Dictionary) -> void:
 	var keep_parent = _progress.get_value("parent", "pin_hash", null)
 	var keep_limit = _progress.get_value("limit", "minutes", null)
 	# أقسام معروفة فقط (والرمز لا يُستورد أبدًا)
-	var allowed := ["stars", "resume", "settings", "games", "child", "ui", "backup", "stats", "mixups", "sessions", "days"]
+	var allowed := ["stars", "resume", "settings", "games", "child", "ui", "backup", "stats", "mixups", "sessions"]
 	var fresh := ConfigFile.new()
 	for section in data:
 		if not allowed.has(str(section)):
@@ -2231,6 +2294,31 @@ func _apply_import(data: Dictionary) -> void:
 	_session_start = Time.get_ticks_msec()
 	_settings_note = "تم الاستيراد"
 	_show_settings(true)
+
+
+## فتح نسخة احتياطية من ملف عبر حوار الملفات
+func _open_progress_file() -> void:
+	var picker := FileDialog.new()
+	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	picker.access = FileDialog.ACCESS_USERDATA
+	picker.add_filter("*.json", "نسخة احتياطية")
+	picker.size = Vector2(330, 430)
+	add_child(picker)
+	picker.popup_centered()
+	picker.canceled.connect(picker.queue_free)
+	picker.file_selected.connect(func(path: String) -> void:
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			_toast("تعذّر فتح الملف")
+			picker.queue_free()
+			return
+		var data = JSON.parse_string(f.get_as_text())
+		picker.queue_free()
+		if typeof(data) != TYPE_DICTIONARY:
+			_toast("الملف غير صالح")
+			return
+		_apply_import(data)
+	)
 
 
 func _summary_text() -> String:
@@ -2364,24 +2452,6 @@ func _parent_settings(box: VBoxContainer) -> void:
 		)
 	)
 
-	# حد اللعب اليومي (0 = بلا حد)
-	var limit_row := HBoxContainer.new()
-	limit_row.add_theme_constant_override("separation", 8)
-	box.add_child(limit_row)
-	var lim := _limit_minutes()
-	var limit_label := Ui.label("حد اللعب اليومي: %s" % ("بلا حد" if lim <= 0 else "%d دقيقة" % lim), 16)
-	limit_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	limit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	limit_row.add_child(limit_label)
-	var minus := _mini_button("\u200E-5")
-	minus.disabled = lim <= 0
-	limit_row.add_child(minus)
-	minus.pressed.connect(func() -> void: _set_limit(lim - 5))
-	var plus := _mini_button("\u200E+5")
-	plus.disabled = lim >= 120
-	limit_row.add_child(plus)
-	plus.pressed.connect(func() -> void: _set_limit(lim + 5))
-
 	# الملخص
 	var summary := Ui.label(_summary_text(), 15, Ui.INK_SOFT)
 	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2402,6 +2472,21 @@ func _parent_settings(box: VBoxContainer) -> void:
 	var import_b := Ui.button("استيراد التقدّم", Color("EFE8DE"), Ui.INK_SOFT, 16)
 	_full_width_button(box, import_b)
 	import_b.pressed.connect(_import_progress)
+	var file_save := Ui.button("حفظ التقدّم في ملف", Ui.SKY, Color.WHITE, 15)
+	_full_width_button(box, file_save)
+	file_save.pressed.connect(func() -> void:
+		var f := FileAccess.open("user://backup.json", FileAccess.WRITE)
+		if f == null:
+			_toast("تعذّر إنشاء الملف")
+			return
+		f.store_string(JSON.stringify(_progress_dict(), "  "))
+		f.close()
+		DisplayServer.clipboard_set("user://backup.json")
+		_toast("حُفظ في user://backup.json")
+	)
+	var file_open := Ui.button("فتح التقدّم من ملف", Color("EFE8DE"), Ui.INK_SOFT, 15)
+	_full_width_button(box, file_open)
+	file_open.pressed.connect(_open_progress_file)
 	var stats_b := Ui.button("إعادة تعيين الإحصاءات", Color("EFE8DE"), Ui.INK_SOFT, 16)
 	_full_width_button(box, stats_b)
 	_confirm(stats_b, _reset_stats)
@@ -2469,6 +2554,12 @@ func _diag_settings(box: VBoxContainer) -> void:
 		DisplayServer.clipboard_set(Ui.diag_report())
 		_toast("تم النسخ")
 	)
+	var clear := Ui.button("امسحي سجل التشخيص", Color("EFE8DE"), Ui.INK_SOFT, 14)
+	_full_width_button(box, clear)
+	clear.pressed.connect(func() -> void:
+		Ui.clear_diag()
+		_show_settings(true)
+	)
 
 
 ## تأكيد بضغطة ثانية للإجراءات المدمّرة
@@ -2493,7 +2584,7 @@ func _confirm(button: Button, action: Callable) -> void:
 
 
 func _reset_stats() -> void:
-	for section in ["stats", "mixups", "sessions", "days"]:
+	for section in ["stats", "mixups", "sessions"]:
 		_progress.erase_section(section)
 	# يصفّر عدّادات الجلسة الحالية أيضًا حتى لا تعود الأرقام القديمة
 	_session_secs = 0
@@ -2516,92 +2607,6 @@ func _reset_settings() -> void:
 
 
 # ============ حد اللعب اليومي ============
-
-func _limit_minutes() -> int:
-	return int(_progress.get_value("limit", "minutes", 0))
-
-
-func _set_limit(n: int) -> void:
-	_progress.set_value("limit", "minutes", clampi(n, 0, 120))
-	_save_progress()
-	_show_settings(true)
-
-
-## دقائق اليوم من إجمالي الأيام (أو من الجلسات للبيانات القديمة)
-func _today_minutes() -> int:
-	var today := Time.get_date_string_from_system()
-	if _progress.has_section_key("days", today):
-		return int(int(_progress.get_value("days", today, 0)) / 60)
-	var total := 0
-	for k in _progress.get_section_keys("sessions"):
-		if str(k).begins_with(today):
-			var parts := str(_progress.get_value("sessions", k, "0|0")).split("|")
-			if parts.size() == 2:
-				total += int(parts[0])
-	return total
-
-
-## شاشة استراحة بعد بلوغ الحد اليومي
-func _show_rest() -> void:
-	var overlay := Control.new()
-	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	overlay.layout_direction = Control.LAYOUT_DIRECTION_RTL
-	overlay.add_child(_background())
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	overlay.add_child(center)
-	var col := VBoxContainer.new()
-	col.alignment = BoxContainer.ALIGNMENT_CENTER
-	col.add_theme_constant_override("separation", 16)
-	center.add_child(col)
-	var ev := Ui.element_view(Content.elements_for(1)[0], 96)
-	col.add_child(ev)
-	ev.pivot_offset = ev.size * 0.5
-	var breathe := ev.create_tween()
-	breathe.set_loops()
-	breathe.tween_property(ev, "scale", Vector2(1.1, 1.1), 1.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	breathe.tween_property(ev, "scale", Vector2.ONE, 1.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	col.add_child(Ui.label("خذي استراحة يا بطلة", 28))
-	col.add_child(Ui.label("لعبتِ اليوم بما يكفي", 18, Ui.INK_SOFT))
-	var count_label := Ui.label("بعد 20 ثانية", 16, Ui.INK_SOFT)
-	col.add_child(count_label)
-	var go := Ui.button("انتظري…", Ui.MINT, Color.WHITE, 20)
-	go.custom_minimum_size = Vector2(190, 46)
-	go.disabled = true
-	col.add_child(go)
-	go.pressed.connect(_close_rest)
-	var left := [20]
-	var tick := Timer.new()
-	tick.wait_time = 1.0
-	overlay.add_child(tick)
-	tick.timeout.connect(func() -> void:
-		left[0] -= 1
-		if left[0] <= 0:
-			tick.stop()
-			count_label.text = ""
-			go.disabled = false
-			go.text = "متابعة"
-		else:
-			count_label.text = "بعد %d ثانية" % left[0]
-	)
-	tick.start()
-	var parent_go := Ui.button("للوالدين: متابعة الآن", Color.WHITE, Ui.INK_SOFT, 13)
-	col.add_child(parent_go)
-	parent_go.pressed.connect(func() -> void:
-		_ask_pin(_close_rest)
-	)
-	add_child(overlay)
-	_rest_layer = overlay
-	Ui.spring_buttons(overlay)
-	Ui.pop_in.call_deferred(center, 0.35, 0.7)
-
-
-func _close_rest() -> void:
-	if _rest_layer != null and is_instance_valid(_rest_layer):
-		_rest_layer.queue_free()
-	_rest_layer = null
-
 
 # ============ رمز الوالدين ============
 

@@ -352,6 +352,15 @@ static func flush_diag() -> void:
 	_pending_diag.clear()
 
 
+## يمسح سجل التشخيص القديم ويبدأ نظيفًا
+static func clear_diag() -> void:
+	_diag.clear()
+	_pending_diag.clear()
+	var f := FileAccess.open("user://diag.log", FileAccess.WRITE)
+	if f != null:
+		f.close()
+
+
 ## يعيد فحص الأصوات عند فتح الإعدادات (قد يُثبَّت صوت عربي جديد أثناء التشغيل)
 static func reset_voices() -> void:
 	_voices_ready = false

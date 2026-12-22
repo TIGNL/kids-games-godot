@@ -103,7 +103,7 @@ func react(id: int) -> bool:
 	match id:
 		0:
 			_sun = PULSE
-			Ui.say("الشمس")
+			Ui.say("القمر" if _night() else "الشمس")
 			Ui.sfx(self, "sparkle", 1.15)
 		1, 2, 3:
 			_clouds[id - 1] = PULSE
@@ -130,12 +130,32 @@ func _draw() -> void:
 	if size.x < 40.0 or size.y < 60.0:
 		return
 	_ensure()
-	_draw_sun()
+	if _night():
+		_draw_moon()
+	else:
+		_draw_sun()
 	for i in 3:
 		_draw_cloud(i)
 	_draw_tree()
 	for i in _flower_count():
 		_draw_flower(i)
+
+
+## هل الوقت ليلًا؟ (يحدد الشمس أو القمر)
+func _night() -> bool:
+	var h := int(Time.get_time_dict_from_system()["hour"])
+	return h < 6 or h >= 18
+
+
+func _draw_moon() -> void:
+	var c := _sun_pos()
+	var boost := _sun / PULSE
+	draw_circle(c, 18.0 + boost * 2.0, Color("F4EBD0"))
+	draw_circle(c + Vector2(7.0, -4.0), 15.0 + boost * 2.0, Color("FBF6EF"))
+	for i in 5:
+		var a := t * 0.12 + i * TAU / 5.0
+		var sp := c + Vector2(cos(a), sin(a)) * (40.0 + 6.0 * sin(t + i))
+		draw_circle(sp, 1.6 + 1.2 * absf(sin(t * 2.0 + i)), Color("F2E3A0"))
 
 
 func _draw_sun() -> void:
@@ -155,8 +175,9 @@ func _draw_cloud(i: int) -> void:
 	var c := _cloud_pos(i)
 	var boost := float(_clouds[i]) / PULSE
 	var s := 1.0 + boost * 0.18
-	var col := Color("DCE9F3")
-	var shade := Color("C6D9E6")
+	var night := _night()
+	var col := Color("C9CBD8") if night else Color("DCE9F3")
+	var shade := Color("B7B9C8") if night else Color("C6D9E6")
 	draw_circle(c + Vector2(0, 6) * s, 14.0 * s, shade)
 	draw_circle(c, 16.0 * s, col)
 	draw_circle(c + Vector2(17, 5) * s, 12.0 * s, col)
