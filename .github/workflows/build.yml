@@ -8,6 +8,8 @@ on:
 jobs:
   export:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     container:
       image: barichello/godot-ci:4.3
     steps:
@@ -58,3 +60,11 @@ jobs:
         with:
           name: kids-godot-apk
           path: build/kids-godot.apk
+
+      - name: Publish APK (stable link)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: latest
+          make_latest: true
+          files: build/kids-godot.apk
