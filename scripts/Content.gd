@@ -34,6 +34,22 @@ const LETTER_COLORS := [
 	"26C6DA", "EC407A", "AB47BC", "7E57C2", "8D6E63",
 ]
 
+## حروف متشابهة الرسم (لمشتتات تدرّب التمييز البصري)
+const LETTER_GROUPS := [
+	["ب", "ت", "ث"],
+	["ج", "ح", "خ"],
+	["د", "ذ"],
+	["ر", "ز"],
+	["س", "ش"],
+	["ص", "ض"],
+	["ط", "ظ"],
+	["ع", "غ"],
+	["ف", "ق"],
+	["ن", "ه"],
+	["و", "ي"],
+	["ك", "ل", "م"],
+]
+
 ## أسماء الأشكال — تُرسم في ShapeDraw.gd
 const SHAPES := [
 	{"id": 1, "label": "الدائرة", "kind": "circle", "color": "EF5350"},
@@ -114,9 +130,12 @@ static func elements_for(world_id: int) -> Array:
 ## عناصر مشتّتة (غير العنصر الصحيح) بترتيب ثابت لكل (عالم، عنصر، عدّاد)
 static func distractors(world_id: int, element_id: int, count: int, seed_value: int) -> Array:
 	var pool := []
+	var mine := ""
 	for e in elements_for(world_id):
 		if e["id"] != element_id:
 			pool.append(e)
+		else:
+			mine = str(e["label"])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	for i in range(pool.size() - 1, 0, -1):
@@ -124,7 +143,24 @@ static func distractors(world_id: int, element_id: int, count: int, seed_value: 
 		var tmp = pool[i]
 		pool[i] = pool[j]
 		pool[j] = tmp
+	# في عالم الحروف: قدّم الحروف المتشابهة الشكل لتدرّب التمييز
+	if world_id == 4 and mine != "":
+		var near: Array = []
+		var far: Array = []
+		for e in pool:
+			if _same_letter_group(mine, str(e["label"])):
+				near.append(e)
+			else:
+				far.append(e)
+		pool = near + far
 	return pool.slice(0, count)
+
+
+static func _same_letter_group(a: String, b: String) -> bool:
+	for grp in LETTER_GROUPS:
+		if a in grp and b in grp:
+			return true
+	return false
 
 
 ## خيارات اللعبة: العنصر الصحيح + مشتتات، مخلوطة بترتيب ثابت

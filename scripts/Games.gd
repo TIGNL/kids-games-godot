@@ -235,7 +235,7 @@ class ConfettiView extends Control:
 static func make(game_id: String, world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	match game_id:
 		"choose":
-			return choose(world_id, element, on_done, on_mistake)
+			return choose(world_id, element, on_done, on_mistake, fx)
 		"drag":
 			return drag(world_id, element, on_done, on_mistake, fx)
 		"complete":
@@ -575,7 +575,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 								on_mistake.call()
 						)
 			elif ev is InputEventScreenDrag and state["dragging"] and int(state["active"]) == idx:
-				tile.position += (ev as InputEventScreenDrag).relative
+				tile.position = (tile.position + (ev as InputEventScreenDrag).relative).clamp(Vector2.ZERO, board.size - tile.size)
 		)
 
 	var layout := func() -> void:
@@ -787,7 +787,7 @@ static func _shell_run(st: Dictionary) -> void:
 	# ٣) الخلط: تبادل الخانات مع انزلاق ناعم تُتبعه العين — لا قفز مفاجئ
 	var slide: Callable = st["slide"]
 	var rng := RandomNumberGenerator.new()
-	rng.seed = int(element["id"]) * 13 + 3
+	rng.randomize()
 	var slots: Array = st["slots"]
 	for step in 5:
 		var a := rng.randi_range(0, 2)
@@ -824,6 +824,7 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 		)
 		return
 	prompt.text = "هل هو هنا؟"
+	(st["hint"] as Label).visible = false
 	var vis: CupView = st["visuals"][cup_id]
 	vis.border_color = Color("66BB6A")
 	vis.edge_width = 4.0
@@ -872,11 +873,25 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
+	var wrong_els: Array = []
+	if is_balloon:
+		wrong_els = Content.distractors(world_id, int(element["id"]), 2, randi())
+	# مواضع متباعدة تضمن أن كل عنصر مرئي وقابل للنقر
+	var slots: Array = []
+	if is_balloon:
+		slots = [Vector2(0.05, 0.02), Vector2(0.38, 0.0), Vector2(0.68, 0.04), Vector2(0.18, 0.34), Vector2(0.52, 0.32), Vector2(0.33, 0.66)]
+	else:
+		slots = [Vector2(0.05, 0.04), Vector2(0.38, 0.02), Vector2(0.68, 0.08), Vector2(0.16, 0.44), Vector2(0.52, 0.42)]
 	var entries: Array = []
 	var popped := [0]
 
-	for i in FIVE:
-		var xf: float = rng.randf() * (0.62 if is_balloon else 0.66) + (0.06 if is_balloon else 0.05)
+	for i in slots.size():
+		var el: Dictionary = element
+		if is_balloon and i >= FIVE:
+			el = wrong_els[i - FIVE]
+		var spot: Vector2 = slots[i]
+		var xf: float = spot.x
+		var yf: float = spot.y
 		var phase: float = rng.randf() * 6.28
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
@@ -901,7 +916,7 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			bc.set_anchors_preset(Control.PRESET_FULL_RECT)
 			bc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			body.add_child(bc)
-			bc.add_child(Ui.element_view(element, 46))
+			bc.add_child(Ui.element_view(el, 46))
 			var hl := Ui.circle(Color(1, 1, 1, 0.5), 14)
 			hl.position = Vector2(15, 15)
 			body.add_child(hl)
@@ -940,7 +955,7 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			bc.set_anchors_preset(Control.PRESET_FULL_RECT)
 			bc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			bubble.add_child(bc)
-			bc.add_child(Ui.element_view(element, 52))
+			bc.add_child(Ui.element_view(el, 52))
 			var hl1 := Ui.circle(Color(1, 1, 1, 0.55), 18)
 			hl1.position = Vector2(20, 16)
 			bubble.add_child(hl1)
@@ -962,8 +977,18 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 		bob.tween_property(visual, "position:y", 0.0, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		box.add_child(b)
 		var idx := i
+		var is_right := int(el["id"]) == int(element["id"])
 		b.pressed.connect(func() -> void:
 			if not b.visible or bool(b.get_meta("popped", false)):
+				return
+			if not is_right:
+				# ليست البالونة المطلوبة: تلميح لطيف بلا اختفاء
+				Ui.sfx(b, "pop", 0.7)
+				var bx := b.position.x
+				var shake := b.create_tween()
+				shake.tween_property(b, "position:x", bx + 6.0, 0.05)
+				shake.tween_property(b, "position:x", bx - 6.0, 0.05)
+				shake.tween_property(b, "position:x", bx, 0.05)
 				return
 			b.set_meta("popped", true)
 			popped[0] += 1
@@ -981,26 +1006,27 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 				Ui.say(Content.success_line(world_id, element))
 				_later(b, 0.4, on_done)
 		)
-		entries.append({"button": b, "xf": xf, "phase": phase})
+		entries.append({"button": b, "xf": xf, "yf": yf, "phase": phase})
 
 	var layout := func() -> void:
 		var w := box.size.x
+		var h := box.size.y
 		if w <= 0.0:
 			return
+		if h <= 0.0:
+			h = 340.0
 		for i in entries.size():
 			var en: Dictionary = entries[i]
 			var bt: Button = en["button"]
 			var xf: float = en["xf"]
+			var yf: float = en["yf"]
 			var phase: float = en["phase"]
-			var t: float = fposmod(i * 0.2 + phase * 0.05, 1.0)
 			if is_balloon:
-				var yfrac: float = clampf(0.74 - t * 0.66, 0.02, 0.74)
-				var sway: float = sin(phase) * 34.0
-				bt.position = Vector2(xf * w + sway, yfrac * 340.0)
+				var sway: float = sin(phase) * 10.0
+				bt.position = Vector2(xf * w + sway, yf * h)
 			else:
-				var yfrac: float = clampf(0.74 - t * 0.66, 0.03, 0.74)
-				var wobble: float = sin(phase) * 10.0
-				bt.position = Vector2(xf * w + wobble, yfrac * 340.0)
+				var wobble: float = sin(phase) * 8.0
+				bt.position = Vector2(xf * w + wobble, yf * h)
 	box.resized.connect(layout)
 	layout.call_deferred()
 	return root
@@ -1137,12 +1163,34 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 				)
 		)
 
+	# زر سفلي يعيد كشف البطاقات لثوانٍ
+	var again := Ui.button("أعيدي المعاينة", Color("EFE8DE"), Ui.INK_SOFT, 15)
+	again.custom_minimum_size = Vector2(170, 36)
+	again.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	again.visible = false
+	root.add_child(again)
+	again.pressed.connect(func() -> void:
+		if bool(busy[0]) or bool(preview[0]):
+			return
+		preview[0] = true
+		busy[0] = true
+		for k in 4:
+			render.call(k)
+		_later(again, 2.0, func() -> void:
+			preview[0] = false
+			busy[0] = false
+			for k in 4:
+				render.call(k)
+		)
+	)
+
 	for ci in 4:
 		render.call(ci)
 
 	_later(grid, 1.8, func() -> void:
 		preview[0] = false
 		busy[0] = false
+		again.visible = true
 		for ci in 4:
 			render.call(ci)
 		prompt.text = "أين الزوج المطابق لـ %s؟" % element["label"]

@@ -539,9 +539,18 @@ func _build_map() -> void:
 				scroll.scroll_vertical = int(_world_offsets[wi])
 		)
 
-	# عنوان العالم الحالي يبقى ظاهرًا أثناء التمرير
+	# عنوان العالم الحالي يبقى مثبتًا أثناء التمرير
+	var sticky_panel := PanelContainer.new()
+	sticky_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sticky_sb := Ui.flat(Color("FFFBF4"), 12, 2, Ui.LINE)
+	sticky_sb.content_margin_left = 10
+	sticky_sb.content_margin_right = 10
+	sticky_sb.content_margin_top = 3
+	sticky_sb.content_margin_bottom = 3
+	sticky_panel.add_theme_stylebox_override("panel", sticky_sb)
+	col.add_child(sticky_panel)
 	_sticky_label = Ui.label("", 14, Ui.INK_SOFT)
-	col.add_child(_sticky_label)
+	sticky_panel.add_child(_sticky_label)
 	col.add_child(scroll)
 
 	# حافة متلاشية أسفل الخريطة تدل على وجود مزيد
@@ -586,11 +595,17 @@ func _build_map() -> void:
 	var headers: Array = []
 	for w in range(1, Content.WORLDS.size() + 1):
 		var wc := Content.world_color(Content.world_of(w))
+		var frame := PanelContainer.new()
+		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		frame.add_theme_stylebox_override("panel", Ui.flat(Color("FFFBF4"), 14, 2, wc))
+		map.add_child(frame)
 		var hb := HBoxContainer.new()
 		hb.add_theme_constant_override("separation", 8)
 		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		map.add_child(hb)
-		hb.add_child(Ui.label(str(Content.world_of(w)["title"]), 22, Content.world_ink(Content.world_of(w))))
+		frame.add_child(hb)
+		var wt := Ui.label(str(Content.world_of(w)["title"]), 22, Content.world_ink(Content.world_of(w)))
+		wt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hb.add_child(wt)
 		var wbar := Control.new()
 		wbar.custom_minimum_size = Vector2(0, 8)
 		wbar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -607,11 +622,12 @@ func _build_map() -> void:
 		wfill.add_theme_stylebox_override("panel", Ui.flat(wc, 4))
 		wbar.add_child(wfill)
 		var wcount := Ui.label("", 14, Ui.INK_SOFT)
+		wcount.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		hb.add_child(wcount)
 		wbar.resized.connect(func() -> void:
 			wfill.size = Vector2(wbar.size.x * _world_ratio(w), wbar.size.y)
 		)
-		headers.append({"node": hb, "world": w, "fill": wfill, "count": wcount})
+		headers.append({"node": frame, "world": w, "fill": wfill, "count": wcount})
 
 	var nodes: Array = []
 	var g := 0
@@ -2321,11 +2337,15 @@ func _show_rest() -> void:
 # ============ رمز الوالدين ============
 
 func _pin() -> String:
-	return str(_progress.get_value("parent", "pin", "1234"))
+	return str(_progress.get_value("parent", "pin", ""))
 
 
-## يطلب الرمز ثم ينفّذ ما بعد النجاح — في كل محاولة فتح
+## يطلب الرمز ثم ينفّذ ما بعد النجاح (في كل محاولة فتح)
 func _ask_pin(on_ok: Callable) -> void:
+	# بلا رمز مضبوط لا يوجد ما يُقفل
+	if _pin() == "":
+		on_ok.call()
+		return
 	_pin_pad("للوالدين فقط", func(code: String) -> bool:
 		if code == _pin():
 			on_ok.call()
@@ -2480,9 +2500,9 @@ func _pin_pad(title: String, check: Callable) -> void:
 			forgot_hold.stop()
 		)
 		forgot_hold.timeout.connect(func() -> void:
-			_progress.set_value("parent", "pin", "1234")
+			_progress.set_value("parent", "pin", "")
 			_save_progress()
-			Ui.say("أصبح الرمز 1234")
+			Ui.say("أُزيل الرمز")
 			_finish_pin()
 		)
 	add_child(overlay)
