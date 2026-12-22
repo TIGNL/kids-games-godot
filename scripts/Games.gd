@@ -323,12 +323,11 @@ static func _mark_correct(b: Button) -> void:
 	b.add_theme_stylebox_override("pressed", Ui.flat(Color("E8F7EC"), r, 3, Ui.MINT))
 
 
+## تلاشٍ محايد قصير بدل الوميض الأحمر (لا عقوبة ولا لون تحذيري)
 static func _mark_wrong_flash(b: Button) -> void:
-	b.modulate = Color(1.0, 0.82, 0.82)
-	_later(b, 0.35, func() -> void:
-		if is_instance_valid(b):
-			b.modulate = Color.WHITE
-	)
+	var tw := b.create_tween()
+	tw.tween_property(b, "modulate:a", 0.55, 0.12)
+	tw.tween_property(b, "modulate:a", 1.0, 0.25)
 
 
 ## تلميح لطيف بدل العقوبة: تخفت المشتّتات وينبض الخيار الصحيح
@@ -375,6 +374,7 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	root.add_child(grid)
 	var answered := [false]
+	var wrong_lock := [false]
 	var option_buttons: Array = []
 	var correct_buttons: Array = []
 	# عشوائية في كل محاولة: نفس العنصر لا يعيد نفس الترتيب
@@ -404,7 +404,7 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 				press_at[0] = b.get_global_transform() * mouse.position
 		)
 		b.pressed.connect(func() -> void:
-			if answered[0]:
+			if answered[0] or wrong_lock[0]:
 				return
 			if int(opt["id"]) == int(element["id"]):
 				answered[0] = true
@@ -424,6 +424,9 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 				if correct_buttons.size() > 0:
 					cb = correct_buttons[0]
 				_hint(cb, option_buttons)
+				# محاولة واحدة لكل تلميح
+				wrong_lock[0] = true
+				_later(b, 1.9, func() -> void: wrong_lock[0] = false)
 		)
 		grid.add_child(b)
 	return root
@@ -950,6 +953,13 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 			visual.scale = Vector2(breathe, breathe)
 			visual.rotation = deg_to_rad(sin(phase) * 14.0)
 
+		# تحويم بطيء يجعلها تبدو طافية
+		var bob := visual.create_tween()
+		bob.set_loops()
+		var amp := 8.0 if is_balloon else 5.0
+		var dur := 1.5 + phase * 0.12
+		bob.tween_property(visual, "position:y", -amp, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		bob.tween_property(visual, "position:y", 0.0, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		box.add_child(b)
 		var idx := i
 		b.pressed.connect(func() -> void:
@@ -1299,6 +1309,9 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 					if correct_opts.size() > 0:
 						co = correct_opts[0]
 					_hint(co, [])
+					# محاولة واحدة لكل تلميح
+					opt_answered[0] = true
+					_later(ob, 1.9, func() -> void: opt_answered[0] = false)
 			)
 			options_row.add_child(ob)
 	show_options_box.append(show_options)

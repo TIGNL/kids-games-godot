@@ -70,6 +70,8 @@ static var speech_rate := 1.0
 static var sfx_volume := 1.0
 static var child_name := ""
 static var _diag: Array = []
+static var _pending_diag: Array = []
+static var _last_praise := -1
 static var _voices_ready := false
 static var _ar_voice := ""
 static var _all_voices := 0
@@ -190,7 +192,7 @@ static func say(text: String) -> void:
 	if _ar_voice != "" and speech_volume > 0:
 		_utterance += 1
 		_speaking = true
-		DisplayServer.tts_speak(text, _ar_voice, clampi(speech_volume, 0, 100), 1.0, 1.0, _utterance, true)
+		DisplayServer.tts_speak(text, _ar_voice, clampi(speech_volume, 0, 100), 1.0, clampf(speech_rate, 0.5, 2.0), _utterance, true)
 	var line := "%s | %s | ar=%s all=%d" % [Time.get_time_string_from_system(), text, _ar_voice if _ar_voice != "" else "none", _all_voices]
 	_diag.append(line)
 	if _diag.size() > 100:
@@ -214,9 +216,14 @@ static func trace(text: String) -> void:
 	_write_diag(line)
 
 
-## جملة مدح عشوائية حتى لا تتكرر نفس الكلمة
+## جملة مدح عشوائية حتى لا تتكرر نفس الكلمة مرتين وراء بعض
 static func praise() -> String:
-	return PRAISES[randi() % PRAISES.size()]
+	var i := randi() % PRAISES.size()
+	if PRAISES.size() > 1:
+		while i == _last_praise:
+			i = randi() % PRAISES.size()
+	_last_praise = i
+	return PRAISES[i]
 
 
 ## اهتزاز خفيف (لا يفعل شيئًا على الأجهزة التي لا تدعمه)
@@ -268,8 +275,17 @@ static func diag_report() -> String:
 	return "\n".join(lines)
 
 
-## سجل على القرص (نظام الملفات الداخلي للتطبيق) يُقصّ عند 30KB
+## سجل التشخيص يُجمع في الذاكرة ويُكتب للقرص دفعة واحدة (أخف على الحركة)
 static func _write_diag(line: String) -> void:
+	_pending_diag.append(line)
+	if _pending_diag.size() >= 30:
+		flush_diag()
+
+
+## يكتب الأسطر المعلّقة في السجل مرة واحدة
+static func flush_diag() -> void:
+	if _pending_diag.is_empty():
+		return
 	var path := "user://diag.log"
 	var f: FileAccess = null
 	if FileAccess.file_exists(path):
@@ -280,10 +296,18 @@ static func _write_diag(line: String) -> void:
 	else:
 		f = FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
+		_pending_diag.clear()
 		return
 	f.seek_end()
-	f.store_line(line)
+	for line in _pending_diag:
+		f.store_line(str(line))
 	f.close()
+	_pending_diag.clear()
+
+
+## يعيد فحص الأصوات عند فتح الإعدادات (قد يُثبَّت صوت عربي جديد أثناء التشغيل)
+static func reset_voices() -> void:
+	_voices_ready = false
 
 
 ## سحق وتمدد نابض عند اللمس (spring) — يلغي أي نبضة سابقة على نفس العنصر
@@ -329,6 +353,8 @@ static func spring_buttons(root: Node) -> void:
 
 static func sfx(parent: Node, sound: String, pitch: float = 1.0) -> void:
 	if parent == null or not parent.is_inside_tree():
+		return
+	if sfx_volume <= 0.0:
 		return
 	var stream: AudioStream = load("res://assets/audio/%s.wav" % sound)
 	if stream == null:
