@@ -963,11 +963,17 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 		box.add_child(b)
 		var idx := i
 		b.pressed.connect(func() -> void:
-			if not b.visible:
+			if not b.visible or bool(b.get_meta("popped", false)):
 				return
-			b.visible = false
+			b.set_meta("popped", true)
 			popped[0] += 1
-			Ui.sfx(b, "pop")
+			# للفقاعة انفجار أخف من فرقعة البالون
+			Ui.sfx(b, "pop", 1.0 if is_balloon else 1.35)
+			# أثر قصير قبل الإخفاء: تكبير وتلاشٍ
+			var pop_tw := visual.create_tween()
+			pop_tw.tween_property(visual, "scale", visual.scale * 1.3, 0.12)
+			pop_tw.parallel().tween_property(b, "modulate:a", 0.0, 0.2)
+			pop_tw.tween_callback(func() -> void: b.visible = false)
 			counter.text = "%d / 5" % popped[0]
 			counter.add_theme_color_override("font_color", Color("4CAF50") if popped[0] >= 5 else world_color)
 			_burst(fx, b.get_global_rect().get_center(), element)
@@ -1009,6 +1015,7 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 	prompt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(prompt)
+	Ui.speakable_live(prompt, func() -> String: return prompt.text)
 
 	# زوج العنصر + بطاقتان تكميليتان مختلفتان تماماً
 	var extras: Array = Content.distractors(world_id, int(element["id"]), 2, randi())
@@ -1079,6 +1086,7 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 				return
 			flipped[idx] = true
 			render.call(idx)
+			Ui.sfx(b, "pop", 1.3)
 			var open: Array = []
 			for k in 4:
 				if bool(flipped[k]):
@@ -1111,11 +1119,18 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 						render.call(a)
 						render.call(c)
 						busy[0] = false
-						# تلميح لطيف: وميض على موقع زوج البطاقة الأولى
+						# تلميح لطيف: وميض على موقع الزوج الأنفع
 						var mate := -1
 						for k in 4:
 							if k != a and int(cards[k]["id"]) == int(cards[a]["id"]):
 								mate = k
+						# إن كان زوج البطاقة الأولى قد كُشف سابقًا، لمّحي لزوج الثانية
+						if mate >= 0 and bool(matched[mate]):
+							mate = -1
+						if mate < 0:
+							for k in 4:
+								if k != c and int(cards[k]["id"]) == int(cards[c]["id"]):
+									mate = k
 						if mate >= 0:
 							_hint(card_buttons[mate], [])
 						on_mistake.call()

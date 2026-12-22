@@ -76,6 +76,8 @@ static var _voices_ready := false
 static var _ar_voice := ""
 static var _all_voices := 0
 static var _speaking := false
+static var last_spoken := ""
+static var voice_choice := ""
 const PRAISES := ["أحسنتِ!", "ما شاء الله!", "رائعة يا بطلة!", "ممتازة!", "أنتِ نجمة!", "أبدعتِ!"]
 
 
@@ -182,12 +184,15 @@ static func _ensure_voices() -> void:
 		return
 	var ar: Variant = DisplayServer.tts_get_voices_for_language("ar")
 	_all_voices = DisplayServer.tts_get_voices().size()
-	if ar.size() > 0:
+	if voice_choice != "" and ar.has(voice_choice):
+		_ar_voice = voice_choice
+	elif ar.size() > 0:
 		_ar_voice = str(ar[0])
 
 
 ## ينطق النص فقط إن وُجد صوت عربي على الجهاز، مع قطع النطق السابق
 static func say(text: String) -> void:
+	last_spoken = text
 	_ensure_voices()
 	if _ar_voice != "" and speech_volume > 0:
 		_utterance += 1
@@ -308,6 +313,13 @@ static func flush_diag() -> void:
 ## يعيد فحص الأصوات عند فتح الإعدادات (قد يُثبَّت صوت عربي جديد أثناء التشغيل)
 static func reset_voices() -> void:
 	_voices_ready = false
+
+
+## يختار صوت النطق من الأصوات المتاحة ("" = الافتراضي)
+static func set_voice(id: String) -> void:
+	voice_choice = id
+	_voices_ready = false
+	_ensure_voices()
 
 
 ## سحق وتمدد نابض عند اللمس (spring) — يلغي أي نبضة سابقة على نفس العنصر

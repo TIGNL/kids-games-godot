@@ -106,6 +106,7 @@ var _session_stamp := ""
 var _session_secs := 0
 var _session_games := 0
 var _build_token := 0
+var _idle_count := 0
 var _rest_shown := false
 var _levels_info: Label = null
 var _settings_scroll_control: ScrollContainer = null
@@ -149,6 +150,7 @@ func _apply_settings() -> void:
 	Ui.sfx_volume = clampf(float(_progress.get_value("settings", "sfx", 100)) / 100.0, 0.0, 1.0)
 	Ui.speech_rate = clampf(float(_progress.get_value("settings", "rate", 100)) / 100.0, 0.5, 2.0)
 	Ui.child_name = str(_progress.get_value("child", "name", ""))
+	Ui.voice_choice = str(_progress.get_value("settings", "voice", ""))
 	_unlock_count = int(_progress.get_value("debug", "unlock_count", -1))
 	_folded = bool(_progress.get_value("ui", "folded", true))
 	_open_sections.clear()
@@ -180,8 +182,10 @@ func _bank_time() -> void:
 ## أي لمسة جديدة تقطع النطق السابق، وزر الرجوع يفتح الإيقاف بدل الخروج المفاجئ
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
+		_idle_count = 0
 		Ui.stop_speech()
 	elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+		_idle_count = 0
 		Ui.stop_speech()
 	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo:
 		if (event as InputEventKey).keycode == KEY_ESCAPE:
@@ -431,6 +435,15 @@ func _build_map() -> void:
 		hold_ring.set_frac(0.0)
 	)
 
+	# تحية قصيرة باسم الطفلة عند فتح التطبيق
+	if Ui.child_name != "":
+		var hello := Ui.label("مرحبًا يا %s" % Ui.child_name, 17, Ui.INK_SOFT)
+		col.add_child(hello)
+		var htw := hello.create_tween()
+		htw.tween_interval(4.0)
+		htw.tween_property(hello, "modulate:a", 0.0, 0.6)
+		htw.tween_callback(hello.hide)
+
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -672,6 +685,9 @@ func _build_map() -> void:
 						_start_level(int(item["world"]), int(item["level"]))
 					elif _stars_for(int(item["world"]), int(item["level"]) + 1) > 0:
 						Ui.sfx(self, "pop")
+					else:
+						Ui.sfx(self, "pop", 0.8)
+						Ui.say("أكملي المستوى السابق أولًا")
 				press_node[0] = -1
 		elif ev is InputEventScreenDrag:
 			moved[0] += (ev as InputEventScreenDrag).relative.length()
@@ -943,6 +959,17 @@ func _build_level_screen() -> void:
 	root.add_child(_fx)
 	_fx.set_anchors_preset(Control.PRESET_FULL_RECT)
 
+	# إعادة التعليمة عند السكوت: كل 15 ثانية، بحد أقصى 4 مرات لكل لعبة
+	var idle := Timer.new()
+	idle.wait_time = 15.0
+	idle.autostart = true
+	root.add_child(idle)
+	idle.timeout.connect(func() -> void:
+		if _idle_count < 4 and Ui.last_spoken != "":
+			_idle_count += 1
+			Ui.say(Ui.last_spoken)
+	)
+
 	_refresh_top()
 	_set_screen(root)
 
@@ -977,6 +1004,7 @@ func _build_game() -> void:
 		return
 	var game_id: String = _sequence[_game_index]
 	_title_label.text = GAME_TITLES[game_id]
+	_idle_count = 0
 	if _stars_for(_world, _level + 1) == 0:
 		_save_resume(_game_index)
 	if _fx != null and not is_instance_valid(_fx):
@@ -1053,7 +1081,6 @@ func _finish_level() -> void:
 	_progress.erase_section_key("resume", "w%d_l%d" % [_world, _level + 1])
 	_save_progress()
 	Ui.sfx(self, "fanfare")
-	Ui.say(Ui.praise())
 	_show_celebration(big)
 
 
@@ -1081,7 +1108,10 @@ func _show_celebration(big: bool = false) -> void:
 	var cheer := "أحسنتِ!"
 	if Ui.child_name != "":
 		cheer = "أحسنتِ يا %s!" % Ui.child_name
-	col.add_child(Ui.label(cheer if not big else "أكملتِ عالم %s!" % world["title"], 42 if not big else 34, Content.world_ink(world)))
+	var cheer_big := "أكملتِ عالم %s!" % world["title"]
+	col.add_child(Ui.label(cheer if not big else cheer_big, 42 if not big else 34, Content.world_ink(world)))
+	# ينطق نص الاحتفال نفسه لا مدحًا عامًا
+	Ui.say(cheer if not big else cheer_big)
 	col.add_child(DrawnIcon.new("star", Ui.SUN, 64.0 if not big else 76.0))
 	if big:
 		var strip := HBoxContainer.new()
@@ -1325,10 +1355,46 @@ func _show_settings(keep_scroll: bool = false) -> void:
 	audio.add_child(try_row)
 	var try_say := Ui.button("جرّبي النطق", Ui.SKY, Color.WHITE, 17)
 	try_row.add_child(try_say)
-	try_say.pressed.connect(func() -> void: Ui.say("مرحبًا يا بطلة"))
+	try_say.pressed.connect(func() -> void:
+		if Ui.child_name != "":
+			Ui.say("مرحبًا يا %s" % Ui.child_name)
+		else:
+			Ui.say("مرحبًا يا بطلة")
+	)
 	var try_sfx := Ui.button("جرّبي الصوت", Ui.MINT, Color.WHITE, 17)
 	try_row.add_child(try_sfx)
 	try_sfx.pressed.connect(func() -> void: Ui.sfx(root, "pop"))
+
+	# اختيار صوت النطق من الأصوات العربية المتاحة
+	var voice_row := HBoxContainer.new()
+	voice_row.add_theme_constant_override("separation", 8)
+	audio.add_child(voice_row)
+	var voice_label := Ui.label("صوت النطق", 16, Ui.INK)
+	voice_label.custom_minimum_size = Vector2(88, 0)
+	voice_row.add_child(voice_label)
+	var voices: Array = []
+	if DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
+		for v in DisplayServer.tts_get_voices_for_language("ar"):
+			voices.append(str(v))
+	if voices.size() > 0:
+		var voice_pick := OptionButton.new()
+		voice_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		voice_pick.add_theme_font_override("font", Ui.font())
+		voice_pick.add_theme_font_size_override("font_size", 15)
+		voice_pick.add_item("الافتراضي")
+		for v in voices:
+			voice_pick.add_item(v)
+		if Ui.voice_choice != "":
+			var ix := voices.find(Ui.voice_choice)
+			if ix >= 0:
+				voice_pick.select(ix + 1)
+		voice_pick.item_selected.connect(func(ix: int) -> void:
+			Ui.set_voice("" if ix == 0 else str(voices[ix - 1]))
+			_save_setting("voice", Ui.voice_choice)
+		)
+		voice_row.add_child(voice_pick)
+	else:
+		voice_row.add_child(Ui.label("لا يوجد صوت عربي على الجهاز", 14, Ui.INK_SOFT))
 
 	var games_sec := _section(inner, "الألعاب")
 	_game_settings(games_sec)
