@@ -124,6 +124,9 @@ var _fade_edge: Control = null
 var _current_node_y := -1.0
 var _last_target := ""
 var _map_armed := false
+var _load_failed := false
+var _dot_buttons: Array = []
+var _resume_fade_token := 0
 var _toast_node: Control = null
 var _rest_layer: Control = null
 var _pending_import: Dictionary = {}
@@ -132,13 +135,14 @@ var _session_secs := 0
 var _session_games := 0
 var _build_token := 0
 var _idle_count := 0
-var _rest_shown := false
+var _rest_at := -1
 var _levels_info: Label = null
 var _settings_scroll_control: ScrollContainer = null
 var _settings_note := ""
 
 
 func _ready() -> void:
+	Engine.max_fps = 60
 	_load_progress()
 	_migrate_pin()
 	_apply_settings()
@@ -149,13 +153,21 @@ func _ready() -> void:
 
 ## يحمّل التقدّم، وإن تلف الملف الأساسي يعود إلى النسخة الاحتياطية
 func _load_progress() -> void:
+	var has_main := FileAccess.file_exists("user://progress.cfg")
+	var has_bak := FileAccess.file_exists("user://progress.cfg.bak")
+	if not has_main and not has_bak:
+		return
 	var err := _progress.load("user://progress.cfg")
-	if err != OK and FileAccess.file_exists("user://progress.cfg.bak"):
+	if err == OK:
+		return
+	if has_bak:
 		_progress = ConfigFile.new()
 		var bak_err := _progress.load("user://progress.cfg.bak")
 		# يثبّت المستعاد فورًا حتى لا يستبدله أول حفظ بالملف التالف
 		if bak_err == OK:
 			_progress.save("user://progress.cfg")
+			return
+	_load_failed = true
 
 
 ## يحفظ مع نسخة أمان من آخر ملف سليم
@@ -222,12 +234,33 @@ func _bank_time() -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
 		_idle_count = 0
+		if _idle_timer != null and is_instance_valid(_idle_timer):
+			_idle_timer.start()
 		Ui.stop_speech()
 	elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
 		_idle_count = 0
+		if _idle_timer != null and is_instance_valid(_idle_timer):
+			_idle_timer.start()
 		Ui.stop_speech()
+	elif event is InputEventScreenDrag:
+		_idle_count = 0
+		if _idle_timer != null and is_instance_valid(_idle_timer):
+			_idle_timer.start()
 	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo:
-		if (event as InputEventKey).keycode == KEY_ESCAPE:
+		var kc := (event as InputEventKey).keycode
+		# لوحة المفاتيح الفيزيائية للوحة الرمز
+		if _pin_layer != null and is_instance_valid(_pin_layer):
+			if kc >= KEY_0 and kc <= KEY_9:
+				var press: Callable = _pin_layer.get_meta("press", Callable())
+				if press.is_valid():
+					press.call(str(kc - KEY_0))
+				return
+			elif kc == KEY_BACKSPACE:
+				var del_fn: Callable = _pin_layer.get_meta("del", Callable())
+				if del_fn.is_valid():
+					del_fn.call()
+				return
+		if kc == KEY_ESCAPE:
 			_on_back()
 
 
@@ -402,6 +435,7 @@ func _set_screen(node: Control) -> void:
 
 
 func _show_map() -> void:
+	_pending_import = {}
 	_bank_time()
 	Ui.trace("map")
 	if _in_settings:
@@ -419,8 +453,9 @@ func _show_map() -> void:
 	else:
 		_refresh_map()
 	_set_screen(_map_root)
-	if not _rest_shown and _limit_minutes() > 0 and _today_minutes() >= _limit_minutes():
-		_rest_shown = true
+	# يُعاد الفحص عند كل عودة، وتظهر الاستراحة كل 10 دقائق إضافية بعد الحد
+	if _limit_minutes() > 0 and _today_minutes() >= _limit_minutes() and (_rest_at < 0 or _today_minutes() >= _rest_at + 10):
+		_rest_at = _today_minutes()
 		_show_rest()
 
 
@@ -505,6 +540,10 @@ func _build_map() -> void:
 	scroll.get_v_scroll_bar().value_changed.connect(func(v: float) -> void:
 		_map_scroll = int(v)
 		_update_world_marks(v)
+		# لا تغطي زر «أكمل» مستوى أثناء التمرير
+		if _map_resume != null and is_instance_valid(_map_resume) and _map_resume.modulate.a > 0.4:
+			_map_resume.modulate.a = 0.25
+			_fade_resume_later()
 	)
 
 	# شريط الأدوات: طي المنجز + مصغّر العوالم
@@ -553,6 +592,7 @@ func _build_map() -> void:
 		dot.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 		holder.add_child(dot)
 		_dot_rings.append(ring)
+		_dot_buttons.append(dot)
 		var wi := w - 1
 		dot.pressed.connect(func() -> void:
 			Ui.say(str(Content.world_of(wi + 1)["title"]))
@@ -804,6 +844,7 @@ func _build_map() -> void:
 						_start_level(int(item["world"]), int(item["level"]))
 					elif _stars_for(int(item["world"]), int(item["level"]) + 1) > 0:
 						Ui.sfx(self, "pop")
+						Ui.say("أحسنتِ، هذا المستوى منجز")
 					else:
 						Ui.sfx(self, "pop", 0.8)
 						Ui.say("أكملي المستوى السابق أولًا")
@@ -845,6 +886,15 @@ func _center_scroll(node_y: float) -> int:
 
 
 ## تمييز العالم الذي نقرأه في المصغّر + العنوان اللاصق
+func _fade_resume_later() -> void:
+	_resume_fade_token += 1
+	var token := _resume_fade_token
+	get_tree().create_timer(0.7).timeout.connect(func() -> void:
+		if token == _resume_fade_token and _map_resume != null and is_instance_valid(_map_resume):
+			_map_resume.modulate.a = 1.0
+	)
+
+
 func _update_world_marks(v: float) -> void:
 	if _world_offsets.is_empty():
 		return
@@ -954,6 +1004,10 @@ func _refresh_map() -> void:
 		var rr = item["stars"]
 		if rr != null:
 			rr.visible = visible
+		if int(item["level"]) == 0 and (w - 1) < _dot_buttons.size():
+			var dotb: Control = _dot_buttons[w - 1]
+			if is_instance_valid(dotb):
+				dotb.modulate.a = 1.0 if unlocked else 0.3
 		prev_done = done
 		g += 1
 	# عدد المستويات المنجزة المخفية عند الطي
@@ -1057,8 +1111,11 @@ func _toast(text: String) -> void:
 	sb.content_margin_top = 8
 	sb.content_margin_bottom = 8
 	p.add_theme_stylebox_override("panel", sb)
+	p.custom_minimum_size = Vector2(280, 0)
 	holder.add_child(p)
-	p.add_child(Ui.label(text, 14, Color.WHITE))
+	var l := Ui.label(text, 14, Color.WHITE)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	p.add_child(l)
 	holder.modulate.a = 0.0
 	_toast_node = holder
 	var tw := holder.create_tween()
@@ -1083,6 +1140,7 @@ func _pulse_loop(node: Control) -> void:
 # ============ المستوى ============
 
 func _start_level(world_id: int, index: int) -> void:
+	_map_armed = false
 	_remember_map_scroll()
 	_world = world_id
 	_level = index
@@ -1231,7 +1289,7 @@ func _on_game_done() -> void:
 	# تأخير قصير حتى لا تقطع تعليمة اللعبة التالية جملة النجاح
 	_build_token += 1
 	var token := _build_token
-	get_tree().create_timer(1.15).timeout.connect(func() -> void:
+	get_tree().create_timer(1.15, false).timeout.connect(func() -> void:
 		if token == _build_token and _in_level:
 			_build_game()
 	)
@@ -1280,6 +1338,7 @@ func _finish_level() -> void:
 			big = false
 	_save_stars(_world, _level + 1, 1)
 	_progress.erase_section_key("resume", "w%d_l%d" % [_world, _level + 1])
+	_progress.erase_section_key("resume", "last")
 	_save_progress()
 	Ui.sfx(self, "fanfare")
 	_show_celebration(big)
@@ -1298,6 +1357,7 @@ func _show_celebration(big: bool = false) -> void:
 	var scroller := ScrollContainer.new()
 	scroller.set_anchors_preset(Control.PRESET_FULL_RECT)
 	scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroller.mouse_filter = Control.MOUSE_FILTER_PASS
 	overlay.add_child(scroller)
 	var center := CenterContainer.new()
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1336,7 +1396,16 @@ func _show_celebration(big: bool = false) -> void:
 
 	# أزرار الاحتفال: متابعة، ثم أعيدي هذا المستوى، ثم الخريطة
 	var leaving := [false]
-	var more := _icon_button("متابعة", "play", world_color, Content.world_on(world), 24)
+	# التسمية تقول ما بعد الزر
+	var next_label := "الخريطة"
+	var pnw := _world
+	var pnl := _level + 1
+	if pnl >= Content.elements_for(_world).size():
+		pnw = _world + 1
+		pnl = 0
+	if pnw <= Content.WORLDS.size() and _stars_for(pnw, pnl + 1) == 0:
+		next_label = str(Content.elements_for(pnw)[pnl]["label"])
+	var more := _icon_button("التالي: %s" % next_label, "play", world_color, Content.world_on(world), 22)
 	more.custom_minimum_size = Vector2(190, 52)
 	col.add_child(more)
 	more.pressed.connect(func() -> void:
@@ -1415,6 +1484,7 @@ func _show_pause() -> void:
 		return
 	Ui.trace("pause")
 	Ui.stop_speech()
+	Ui.say("استراحة صغيرة")
 	# وقت شاشة الإيقاف ليس وقت لعب
 	_bank_time()
 	get_tree().paused = true
@@ -1452,7 +1522,7 @@ func _show_pause() -> void:
 	var replay := _icon_button("أعيدي المستوى", "replay", Color.WHITE, Ui.SKY, 16)
 	replay.custom_minimum_size = Vector2(190, 38)
 	col.add_child(replay)
-	replay.pressed.connect(_replay_level)
+	_confirm(replay, _replay_level)
 	var exit := _icon_button("خروج", "arrow", Color("EFE8DE"), Ui.INK_SOFT, 20)
 	exit.custom_minimum_size = Vector2(190, 46)
 	col.add_child(exit)
@@ -1523,8 +1593,9 @@ func _show_settings(keep_scroll: bool = false) -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(title)
 	if _settings_note != "":
-		col.add_child(Ui.label(_settings_note, 15, Ui.MINT))
+		var note := _settings_note
 		_settings_note = ""
+		_toast.call_deferred(note)
 
 	# بلا شريط تمرير ظاهر على يمين الشاشة
 	var scroll := ScrollContainer.new()
@@ -1584,6 +1655,12 @@ func _show_settings(keep_scroll: bool = false) -> void:
 			var try_say := Ui.button("جرّبي النطق", Ui.SKY, Color.WHITE, 17)
 			try_row.add_child(try_say)
 			try_say.pressed.connect(func() -> void:
+				if Ui.speech_volume <= 0:
+					_toast("صوت النطق مكتوم")
+					return
+				if not Ui.speech_ready():
+					_toast("لا يوجد صوت عربي على الجهاز")
+					return
 				if Ui.child_name != "":
 					Ui.say("مرحبًا يا %s" % Ui.child_name)
 				else:
@@ -1610,8 +1687,11 @@ func _show_settings(keep_scroll: bool = false) -> void:
 				voice_pick.add_theme_font_override("font", Ui.font())
 				voice_pick.add_theme_font_size_override("font_size", 15)
 				voice_pick.add_item("الافتراضي")
-				for v in voices:
-					voice_pick.add_item(v)
+				for vi in voices.size():
+					voice_pick.add_item("صوت %d" % (vi + 1))
+					voice_pick.set_item_tooltip(vi + 1, str(voices[vi]))
+				voice_pick.get_popup().add_theme_font_override("font", Ui.font())
+				voice_pick.get_popup().add_theme_font_size_override("font_size", 14)
 				if Ui.voice_choice != "":
 					var ix := voices.find(Ui.voice_choice)
 					if ix >= 0:
@@ -1859,6 +1939,7 @@ func _level_settings(box: VBoxContainer) -> void:
 			text = "\u200E" + ("+" if d > 0 else "-") + "عالم"
 		var step := _mini_button(text)
 		step.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		step.disabled = next == opened
 		steps.add_child(step)
 		step.pressed.connect(func() -> void:
 			var cur := _effective_unlock_count()
@@ -1943,6 +2024,8 @@ func _reset_all_levels() -> void:
 		for l in range(1, Content.elements_for(w).size() + 1):
 			_progress.set_value("stars", "w%d_l%d" % [w, l], 0)
 	_progress.erase_section("resume")
+	_map_scroll = 0
+	_last_target = ""
 	_unlock_count = -1
 	_progress.set_value("debug", "unlock_count", -1)
 	_progress.erase_section_key("debug", "unlock_all")
@@ -2064,6 +2147,15 @@ func _import_progress() -> void:
 			_settings_note = "النص غير صالح"
 			_show_settings(true)
 			return
+		# لا معاينة لنص لا يحوي شيئًا معروفًا (كي لا يمحو التقدّم)
+		var known := 0
+		for sec in ["stars", "resume", "settings", "games", "child", "ui", "stats", "mixups", "sessions", "days"]:
+			if data.has(sec):
+				known += 1
+		if known == 0:
+			_settings_note = "لا يوجد تقدّم معروف في النص"
+			_show_settings(true)
+			return
 		_pending_import = data
 		var st = data.get("stars", {})
 		var se = data.get("sessions", {})
@@ -2085,7 +2177,7 @@ func _apply_import(data: Dictionary) -> void:
 	var keep_parent = _progress.get_value("parent", "pin_hash", null)
 	var keep_limit = _progress.get_value("limit", "minutes", null)
 	# أقسام معروفة فقط (والرمز لا يُستورد أبدًا)
-	var allowed := ["stars", "resume", "settings", "games", "child", "debug", "ui", "backup", "stats", "mixups", "sessions", "days"]
+	var allowed := ["stars", "resume", "settings", "games", "child", "ui", "backup", "stats", "mixups", "sessions", "days"]
 	var fresh := ConfigFile.new()
 	for section in data:
 		if not allowed.has(str(section)):
@@ -2099,6 +2191,15 @@ func _apply_import(data: Dictionary) -> void:
 				continue
 			if typeof(v) == TYPE_STRING and str(v).length() > 400:
 				continue
+			# نتائج لمستوى غير موجود تُتجاهل
+			if str(section) == "stars":
+				var kp := str(key).split("_")
+				if kp.size() != 2 or not kp[0].begins_with("w") or not kp[1].begins_with("l"):
+					continue
+				var ww := int(kp[0].substr(1))
+				var ll := int(kp[1].substr(1))
+				if ww < 1 or ww > Content.WORLDS.size() or ll < 1 or ll > Content.elements_for(ww).size():
+					continue
 			fresh.set_value(str(section), str(key), v)
 	if keep_parent != null:
 		fresh.set_value("parent", "pin_hash", keep_parent)
@@ -2107,6 +2208,8 @@ func _apply_import(data: Dictionary) -> void:
 	fresh.set_value("backup", "last_import", Time.get_datetime_string_from_system(false, true))
 	fresh.save("user://progress.cfg")
 	_progress = fresh
+	# سقف الفتح المحلي لا يُستورد من جهاز آخر
+	_unlock_count = -1
 	_apply_settings()
 	# عدّادات الجلسة تبدأ من جديد بعد الاستبدال
 	_session_secs = 0
@@ -2221,6 +2324,10 @@ func _parent_settings(box: VBoxContainer) -> void:
 	var pin_row := HBoxContainer.new()
 	pin_row.add_theme_constant_override("separation", 8)
 	box.add_child(pin_row)
+	if _load_failed:
+		var warn := Ui.label("تعذّرت استعادة التقدّم السابق — بدأ التطبيق من جديد", 14, Ui.CORAL)
+		warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(warn)
 	var pin_label := Ui.label("رمز الوالدين (4 أرقام)", 16)
 	pin_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pin_row.add_child(pin_label)
@@ -2232,9 +2339,11 @@ func _parent_settings(box: VBoxContainer) -> void:
 			first[0] = code
 			_pin_pad.call_deferred("أعيدي الرمز الجديد", func(again: String) -> bool:
 				if again != first[0]:
+					Ui.say("الرمزان مختلفان")
 					return false
 				_set_pin(again)
 				Ui.say("تم تغيير الرمز")
+				_toast("تم تغيير الرمز")
 				return true
 			)
 			return true
@@ -2251,9 +2360,11 @@ func _parent_settings(box: VBoxContainer) -> void:
 	limit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	limit_row.add_child(limit_label)
 	var minus := _mini_button("\u200E-5")
+	minus.disabled = lim <= 0
 	limit_row.add_child(minus)
 	minus.pressed.connect(func() -> void: _set_limit(lim - 5))
 	var plus := _mini_button("\u200E+5")
+	plus.disabled = lim >= 120
 	limit_row.add_child(plus)
 	plus.pressed.connect(func() -> void: _set_limit(lim + 5))
 
@@ -2385,6 +2496,7 @@ func _reset_settings() -> void:
 	Ui.speech_rate = 1.0
 	Ui.child_name = ""
 	Ui.voice_choice = ""
+	Ui.repeat_speech = false
 	_save_progress()
 	_show_settings(true)
 
@@ -2619,6 +2731,7 @@ func _pin_pad(title: String, check: Callable, allow_forgot: bool = false) -> voi
 							lock_label.text = "انتظري %d ثانية" % left[0]
 					)
 					lt.start()
+	overlay.set_meta("press", press)
 	var grid := GridContainer.new()
 	grid.columns = 3
 	# لوحة الأرقام تبقى بترتيبها اللاتيني 1-9
@@ -2648,12 +2761,13 @@ func _pin_pad(title: String, check: Callable, allow_forgot: bool = false) -> voi
 	var del := Ui.button("حذف", Color("F6F0E8"), Ui.INK_SOFT, 14)
 	del.custom_minimum_size = Vector2(62, 46)
 	grid.add_child(del)
-	del.pressed.connect(func() -> void:
+	var del_fn := func() -> void:
 		var s := str(code[0])
 		if s.length() > 0:
 			code[0] = s.substr(0, s.length() - 1)
 			refresh.call()
-	)
+	del.pressed.connect(del_fn)
+	overlay.set_meta("del", del_fn)
 	var cancel := Ui.button("إلغاء", Color("EFE8DE"), Ui.INK_SOFT, 15)
 	cancel.custom_minimum_size = Vector2(190, 38)
 	cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER

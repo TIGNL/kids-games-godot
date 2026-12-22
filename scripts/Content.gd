@@ -187,7 +187,7 @@ static func success_line(world_id: int, element: Dictionary) -> String:
 		1:
 			return "أحسنتِ! هذا اللون %s" % element["label"]
 		2:
-			return "أحسنتِ! هذا الشكل %s" % element["label"]
+			return "وجدتِ %s" % element["label"]
 		3:
 			return "أحسنتِ! هذا الرقم %s" % element["label"]
 		_:

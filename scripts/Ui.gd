@@ -21,6 +21,7 @@ class Switch extends Button:
 	var off_color := Color("DED7CD")
 	var _x := 0.0
 	var _silent := false
+	var _tw: Tween = null
 
 	func _init() -> void:
 		toggle_mode = true
@@ -42,8 +43,11 @@ class Switch extends Button:
 	func _animate(on: bool) -> void:
 		if _silent:
 			return
-		var tw := create_tween()
-		tw.tween_method(_set_x, _x, 1.0 if on else 0.0, 0.18).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		# حركة واحدة فقط، تُلغى السابقة
+		if _tw != null and _tw.is_valid():
+			_tw.kill()
+		_tw = create_tween()
+		_tw.tween_method(_set_x, _x, 1.0 if on else 0.0, 0.18).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 	func _set_x(v: float) -> void:
 		_x = v
@@ -62,6 +66,11 @@ class Switch extends Button:
 		var kx := rect.position.x + r + _x * (w - h)
 		draw_circle(Vector2(kx + 1.0, rect.position.y + r + 2.0), kr, Color(0, 0, 0, 0.10))
 		draw_circle(Vector2(kx, rect.position.y + r), kr, Color.WHITE)
+		# علامة داخل المقبض حتى لا يعتمد على اللون وحده
+		if _x > 0.5:
+			var cc := Vector2(kx, rect.position.y + r)
+			draw_line(cc + Vector2(-kr * 0.45, 0.0), cc + Vector2(-kr * 0.1, kr * 0.35), on_color, maxf(1.5, kr * 0.28), true)
+			draw_line(cc + Vector2(-kr * 0.1, kr * 0.35), cc + Vector2(kr * 0.45, -kr * 0.3), on_color, maxf(1.5, kr * 0.28), true)
 
 static var _font: Font = null
 static var _utterance := 0
@@ -154,8 +163,8 @@ static func circle(color: Color, diameter: float, content: String = "") -> Contr
 	p.set_anchors_preset(Control.PRESET_FULL_RECT)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var light := color.r > 0.93 and color.g > 0.93 and color.b > 0.93
-	var border := 2 if light else 0
-	p.add_theme_stylebox_override("panel", flat(color, int(diameter / 2.0), border, Color("D9D2C7")))
+	var border := 3 if light else 0
+	p.add_theme_stylebox_override("panel", flat(color, int(diameter / 2.0), border, Color("B9B0A3")))
 	holder.add_child(p)
 	if content != "":
 		var l := label(content, int(diameter * 0.42), Color.WHITE)
@@ -172,7 +181,7 @@ static func element_view(element: Dictionary, size: float) -> Control:
 		box.size = Vector2(size, size)
 		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var glyph := str(element["glyph"])
-		var ratio := 0.52 if glyph.length() > 1 else 0.72
+		var ratio := 0.62 if glyph.length() > 1 else 0.72
 		var gcol := Color.html(str(element["color"]))
 		# الألوان الفاتحة (أبيض، أصفر) تصعب قراءتها على الخلفية الفاتحة
 		if gcol.get_luminance() > 0.8:
@@ -204,9 +213,9 @@ static func _ensure_voices() -> void:
 
 ## ينطق النص فقط إن وُجد صوت عربي على الجهاز، مع قطع النطق السابق
 static func say(text: String) -> void:
-	last_spoken = text
 	_ensure_voices()
 	if _ar_voice != "" and speech_volume > 0:
+		last_spoken = text
 		_utterance += 1
 		_speaking = true
 		DisplayServer.tts_speak(text, _ar_voice, clampi(speech_volume, 0, 100), 1.0, clampf(speech_rate, 0.5, 2.0), _utterance, true)
@@ -349,6 +358,12 @@ static func reset_voices() -> void:
 	_ar_voice = ""
 
 
+## هل يوجد صوت عربي جاهز؟
+static func speech_ready() -> bool:
+	_ensure_voices()
+	return _ar_voice != ""
+
+
 ## يختار صوت النطق من الأصوات المتاحة ("" = الافتراضي)
 static func set_voice(id: String) -> void:
 	voice_choice = id
@@ -402,6 +417,9 @@ static func spring_buttons(root: Node) -> void:
 		spring_buttons(c)
 
 
+static var _sfx_pool: Array = []
+
+
 static func sfx(parent: Node, sound: String, pitch: float = 1.0) -> void:
 	if parent == null or not parent.is_inside_tree():
 		return
@@ -413,11 +431,19 @@ static func sfx(parent: Node, sound: String, pitch: float = 1.0) -> void:
 		if stream == null:
 			return
 		_streams[sound] = stream
-	var p := AudioStreamPlayer.new()
+	# عدد صغير من القنوات يُعاد استخدامها بدل قناة جديدة لكل فرقعة
+	var p: AudioStreamPlayer = null
+	for q in _sfx_pool:
+		if is_instance_valid(q) and not (q as AudioStreamPlayer).playing:
+			p = q
+			break
+	if p == null and _sfx_pool.size() < 8:
+		p = AudioStreamPlayer.new()
+		parent.get_tree().root.add_child(p)
+		_sfx_pool.append(p)
+	if p == null:
+		return
 	p.stream = stream
 	p.pitch_scale = clampf(pitch, 0.5, 2.0)
-	if sfx_volume < 1.0:
-		p.volume_db = linear_to_db(maxf(sfx_volume, 0.001))
-	parent.get_tree().root.add_child(p)
-	p.finished.connect(p.queue_free)
+	p.volume_db = linear_to_db(maxf(sfx_volume, 0.001)) if sfx_volume < 1.0 else 0.0
 	p.play()

@@ -430,6 +430,11 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 				if hit.x < 0.0 or hit.y < 0.0:
 					hit = b.get_global_rect().get_center()
 				_burst(fx, hit, element)
+				for ob in option_buttons:
+					var oc := ob as Control
+					if oc != null and oc != b:
+						var dtw := oc.create_tween()
+						dtw.tween_property(oc, "modulate:a", 0.35, 0.2)
 				_later(b, 0.8, on_done)
 			else:
 				Ui.say("هذه %s، أين %s؟" % [opt["label"], element["label"]])
@@ -479,7 +484,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 	target_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	target.add_child(target_center)
 	var silhouette := Ui.element_view(element, 92)
-	silhouette.modulate = Color(1, 1, 1, 0.10)
+	silhouette.modulate = Color(1, 1, 1, 0.22)
 	silhouette.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	target_center.add_child(silhouette)
 
@@ -497,6 +502,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 	var state := {"locked": false, "dragging": false, "active": -1, "returning": -1, "glow": false}
 	var home: Array = [Vector2.ZERO, Vector2.ZERO]
 	var tile_nodes: Array = []
+	var tile_contents: Array = []
 	var correct_tiles: Array = []
 
 	for ti in 2:
@@ -512,7 +518,9 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 		tc.set_anchors_preset(Control.PRESET_FULL_RECT)
 		tc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tile.add_child(tc)
-		tc.add_child(Ui.element_view(el, 92))
+		var content := Ui.element_view(el, 92)
+		tc.add_child(content)
+		tile_contents.append(content)
 		board.add_child(tile)
 		tile_nodes.append(tile)
 		if int(el["id"]) == int(element["id"]):
@@ -627,6 +635,10 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 		for i in 2:
 			var t: Panel = tile_nodes[i]
 			t.size = Vector2(s, s)
+			var cont: Control = tile_contents[i]
+			if is_instance_valid(cont):
+				cont.pivot_offset = cont.size * 0.5
+				cont.scale = Vector2.ONE * clampf(s / 92.0, 0.6, 1.15)
 			if int(state["returning"]) == i:
 				continue
 			if bool(state["locked"]):
@@ -710,6 +722,7 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 		"element": element,
 		"world": world_id,
 		"slots": [0, 1, 2],
+		"wrongs": [0],
 		"shuffling": true,
 		"revealed": -1,
 		"cups": cups,
@@ -850,7 +863,9 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 		on_mistake.call()
 		(st["hint"] as Label).visible = true
 		Ui.say("ليس هنا، حاولي مرة أخرى")
-		_hint(st["cups"][1], [])
+		st["wrongs"][0] = int(st["wrongs"][0]) + 1
+		if int(st["wrongs"][0]) >= 2:
+			_hint(st["cups"][1], [])
 		b.modulate = Color(1.0, 0.82, 0.82)
 		_later(b, 0.35, func() -> void:
 			if is_instance_valid(b):
@@ -898,7 +913,8 @@ class Floater extends Button:
 	func _process(delta: float) -> void:
 		t += delta
 		position.y -= speed * delta
-		position.x = base_x + sin(t * sway_speed + phase) * sway_amp
+		var max_x := maxf(0.0, get_parent_area_size().x - size.x)
+		position.x = clampf(base_x + sin(t * sway_speed + phase) * sway_amp, 0.0, max_x)
 		if position.y < -size.y - 30.0:
 			set_process(false)
 			if on_gone.is_valid():
@@ -1061,7 +1077,7 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 				if rng.randf() < 0.25:
 					dir = 0.0
 				b.base_x = clampf(b.base_x + dir * 46.0, 0.0, maxf(0.0, box.size.x - b.size.x))
-				b.speed *= 1.5
+				b.speed = minf(b.speed * 1.5, 120.0)
 				b.sway_speed *= 1.3
 				b.sway_amp = minf(b.sway_amp + 8.0, 46.0)
 		)
@@ -1218,6 +1234,8 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 						flipped[c] = false
 						render.call(a)
 						render.call(c)
+						card_buttons[a].disabled = true
+						card_buttons[c].disabled = true
 						busy[0] = false
 						Ui.sfx(b, "sparkle", 1.2)
 						if int(cards[a]["id"]) == int(element["id"]):
@@ -1458,9 +1476,9 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 			ob.pressed.connect(func() -> void:
 				if opt_answered[0]:
 					return
-				Ui.say(Content.NUMBER_NAMES[val - 1])
 				if val == count_n:
 					opt_answered[0] = true
+					wrong_label.visible = false
 					Ui.sfx(ob, "sparkle")
 					Ui.say(Content.success_line(world_id, element))
 					var hit: Vector2 = press_at[0]
@@ -1469,6 +1487,7 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 					_burst(fx, hit, element)
 					_later(ob, 0.35, on_done)
 				else:
+					Ui.say(Content.NUMBER_NAMES[val - 1])
 					on_mistake.call()
 					wrong_label.visible = true
 					_mark_wrong_flash(ob)
