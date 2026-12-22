@@ -2052,8 +2052,8 @@ func _import_progress() -> void:
 
 func _apply_import(data: Dictionary) -> void:
 	# الرمز وحد اللعب لا يُستوردان ولا يُفقدان
-	var keep_parent := _progress.get_value("parent", "pin", null)
-	var keep_limit := _progress.get_value("limit", "minutes", null)
+	var keep_parent = _progress.get_value("parent", "pin", null)
+	var keep_limit = _progress.get_value("limit", "minutes", null)
 	# أقسام معروفة فقط (والرمز لا يُستورد أبدًا)
 	var allowed := ["stars", "resume", "settings", "games", "child", "debug", "ui", "backup", "stats", "mixups", "sessions", "days"]
 	var fresh := ConfigFile.new()
