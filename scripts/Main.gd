@@ -65,6 +65,22 @@ class HoldRing extends Control:
 		draw_arc(c, r, -PI * 0.5, -PI * 0.5 + TAU * clampf(frac, 0.0, 1.0), 40, ring_color, 3.0, true)
 
 
+## تدرّج شفاف إلى لون الخلفية عند حافة القائمة
+class FadeEdge extends Control:
+	var bottom_color := Color("FBF6EF")
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		if w <= 0.0 or h <= 0.0:
+			return
+		var top := Color(bottom_color.r, bottom_color.g, bottom_color.b, 0.0)
+		draw_polygon(
+			PackedVector2Array([Vector2(0, 0), Vector2(w, 0), Vector2(w, h), Vector2(0, h)]),
+			PackedColorArray([top, top, bottom_color, bottom_color])
+		)
+
+
 var _progress := ConfigFile.new()
 var _screen: Control = null
 
@@ -82,7 +98,6 @@ var _celebration: Control = null
 var _in_level := false
 var _sequence: Array = []
 var _map_scroll := 0
-var _map_opened := false
 var _session_start := 0
 var _unlock_count := -1
 var _folded := true
@@ -102,6 +117,12 @@ var _map_resume: Button = null
 var _map_nodes: Array = []
 var _map_headers: Array = []
 var _map_layout := Callable()
+var _dot_rings: Array = []
+var _sticky_label: Label = null
+var _fade_edge: Control = null
+var _current_node_y := -1.0
+var _last_target := ""
+var _map_armed := false
 var _session_stamp := ""
 var _session_secs := 0
 var _session_games := 0
@@ -126,7 +147,10 @@ func _load_progress() -> void:
 	var err := _progress.load("user://progress.cfg")
 	if err != OK and FileAccess.file_exists("user://progress.cfg.bak"):
 		_progress = ConfigFile.new()
-		_progress.load("user://progress.cfg.bak")
+		var bak_err := _progress.load("user://progress.cfg.bak")
+		# يثبّت المستعاد فورًا حتى لا يستبدله أول حفظ بالملف التالف
+		if bak_err == OK:
+			_progress.save("user://progress.cfg")
 
 
 ## يحفظ مع نسخة أمان من آخر ملف سليم
@@ -153,6 +177,8 @@ func _apply_settings() -> void:
 	Ui.voice_choice = str(_progress.get_value("settings", "voice", ""))
 	_unlock_count = int(_progress.get_value("debug", "unlock_count", -1))
 	_folded = bool(_progress.get_value("ui", "folded", true))
+	_last_target = str(_progress.get_value("ui", "target", ""))
+	_map_scroll = int(_progress.get_value("ui", "map_scroll", 0))
 	_open_sections.clear()
 	for s in str(_progress.get_value("ui", "sections", "")).split(",", false):
 		if s != "":
@@ -196,6 +222,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_on_back()
 	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_progress.set_value("child", "name", Ui.child_name)
 		_bank_time()
 		Ui.stop_speech()
 		Ui.flush_diag()
@@ -222,7 +249,13 @@ func _on_back() -> void:
 	if _in_level:
 		_show_pause()
 		return
-	get_tree().quit()
+	# الخروج من التطبيق يحتاج ضغطة ثانية
+	if _map_armed:
+		get_tree().quit()
+		return
+	_map_armed = true
+	_toast("اضغطي مرة أخرى للخروج")
+	get_tree().create_timer(2.0).timeout.connect(func() -> void: _map_armed = false)
 
 
 # ============ التقدّم ============
@@ -448,7 +481,10 @@ func _build_map() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	scroll.get_v_scroll_bar().value_changed.connect(func(v: float) -> void: _map_scroll = int(v))
+	scroll.get_v_scroll_bar().value_changed.connect(func(v: float) -> void:
+		_map_scroll = int(v)
+		_update_world_marks(v)
+	)
 
 	# شريط الأدوات: طي المنجز + مصغّر العوالم
 	var tools := HBoxContainer.new()
@@ -470,23 +506,51 @@ func _build_map() -> void:
 	dots.add_theme_constant_override("separation", 4)
 	dots.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tools.add_child(dots)
+	_dot_rings = []
 	for w in range(1, Content.WORLDS.size() + 1):
 		var dot_color := Color.html(str(Content.COLOR_ELEMENTS[(w - 1) % Content.COLOR_ELEMENTS.size()]["color"]))
+		var holder := Control.new()
+		holder.custom_minimum_size = Vector2(32, 32)
+		holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		dots.add_child(holder)
+		var ring := Panel.new()
+		ring.set_anchors_preset(Control.PRESET_FULL_RECT)
+		ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ring.add_theme_stylebox_override("panel", Ui.flat(Color.TRANSPARENT, 16, 2, Ui.INK_SOFT))
+		ring.visible = false
+		holder.add_child(ring)
 		var dot := Button.new()
 		dot.focus_mode = Control.FOCUS_NONE
-		dot.custom_minimum_size = Vector2(24, 24)
-		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		dot.add_theme_stylebox_override("normal", Ui.flat(dot_color, 12))
-		dot.add_theme_stylebox_override("hover", Ui.flat(dot_color.lightened(0.1), 12))
-		dot.add_theme_stylebox_override("pressed", Ui.flat(dot_color.darkened(0.1), 12))
+		dot.set_anchors_preset(Control.PRESET_FULL_RECT)
+		dot.offset_left = 5
+		dot.offset_top = 5
+		dot.offset_right = -5
+		dot.offset_bottom = -5
+		dot.add_theme_stylebox_override("normal", Ui.flat(dot_color, 11))
+		dot.add_theme_stylebox_override("hover", Ui.flat(dot_color.lightened(0.1), 11))
+		dot.add_theme_stylebox_override("pressed", Ui.flat(dot_color.darkened(0.1), 11))
 		dot.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-		dots.add_child(dot)
+		holder.add_child(dot)
+		_dot_rings.append(ring)
 		var wi := w - 1
 		dot.pressed.connect(func() -> void:
+			Ui.say(str(Content.world_of(wi + 1)["title"]))
 			if wi < _world_offsets.size():
 				scroll.scroll_vertical = int(_world_offsets[wi])
 		)
+
+	# عنوان العالم الحالي يبقى ظاهرًا أثناء التمرير
+	_sticky_label = Ui.label("", 14, Ui.INK_SOFT)
+	col.add_child(_sticky_label)
 	col.add_child(scroll)
+
+	# حافة متلاشية أسفل الخريطة تدل على وجود مزيد
+	var fade := FadeEdge.new()
+	fade.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	fade.offset_top = -26
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(fade)
+	_fade_edge = fade
 
 	# كل العوالم في تمرير واحد
 	var visible_levels := 0
@@ -596,12 +660,25 @@ func _build_map() -> void:
 	root.add_child(resume)
 	resume.pressed.connect(func() -> void:
 		var t := _current_target()
-		if t.x >= 1:
+		if t.x < 1:
+			return
+		var sp := _map_scroll_control
+		if _current_node_y < 0.0 or sp == null or not is_instance_valid(sp) or not sp.is_inside_tree():
 			_start_level(t.x, t.y)
+			return
+		# انتقال سلس: يتسارع إن كانت الخانة بعيدة ويتباطأ عند الاقتراب
+		var want := _center_scroll(_current_node_y)
+		var dist := absf(float(want) - float(sp.scroll_vertical))
+		resume.disabled = true
+		var tw := sp.create_tween()
+		tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+		tw.tween_property(sp, "scroll_vertical", want, clampf(0.3 + dist / 1600.0, 0.35, 1.2))
+		tw.tween_callback(func() -> void: _start_level(t.x, t.y))
 	)
 
-	var first_open := not _map_opened
-	_map_opened = true
+	var tkey := "%d_%d" % [target.x, target.y]
+	var follow := tkey != _last_target
+	_last_target = tkey
 	_world_offsets.resize(Content.WORLDS.size())
 	var placed := [false]
 	var cur_py := [-1.0]
@@ -638,6 +715,7 @@ func _build_map() -> void:
 				pts.append(Vector2(cx + off, py + NODE_SIZE * 0.5))
 				if bool(item["current"]):
 					cur_py[0] = py
+					_current_node_y = py
 					ring.position = Vector2(px - 8.0, py - 8.0)
 					ring.size = Vector2(NODE_SIZE + 16.0, NODE_SIZE + 16.0)
 					_pulse_loop(ring)
@@ -647,10 +725,12 @@ func _build_map() -> void:
 		path.queue_redraw()
 		if not placed[0]:
 			placed[0] = true
-			if first_open and cur_py[0] >= 0.0:
-				scroll.scroll_vertical = maxi(0, int(cur_py[0] - 170.0))
+			if follow and cur_py[0] >= 0.0:
+				scroll.scroll_vertical = _center_scroll(cur_py[0])
 			else:
 				scroll.scroll_vertical = _map_scroll
+		if _fade_edge != null and is_instance_valid(_fade_edge):
+			_fade_edge.visible = map.size.y > scroll.size.y + 4.0
 	map.resized.connect(layout)
 	layout.call_deferred()
 
@@ -713,6 +793,43 @@ func _world_ratio(w: int) -> float:
 		if _stars_for(w, k + 1) > 0:
 			dn += 1
 	return float(dn) / maxf(1.0, float(els.size()))
+
+
+## موضع تمرير يجعل خانة المستوى في منتصف الشاشة إن أمكن
+func _center_scroll(node_y: float) -> int:
+	var view_h := 400.0
+	if _map_scroll_control != null and is_instance_valid(_map_scroll_control):
+		view_h = _map_scroll_control.size.y
+	var want := node_y + NODE_SIZE * 0.5 - view_h * 0.5
+	var max_scroll := maxf(0.0, _map_control.size.y - view_h)
+	return int(clampf(want, 0.0, max_scroll))
+
+
+## تمييز العالم الذي نقرأه في المصغّر + العنوان اللاصق
+func _update_world_marks(v: float) -> void:
+	if _world_offsets.is_empty():
+		return
+	var current := 0
+	for i in _world_offsets.size():
+		var offv = _world_offsets[i]
+		if offv == null:
+			continue
+		if v + 60.0 >= float(offv):
+			current = i
+	for i in _dot_rings.size():
+		var ring: Control = _dot_rings[i]
+		if is_instance_valid(ring):
+			ring.visible = i == current
+	if _sticky_label != null and is_instance_valid(_sticky_label):
+		_sticky_label.text = str(Content.world_of(current + 1)["title"])
+		_sticky_label.add_theme_color_override("font_color", Content.world_ink(Content.world_of(current + 1)))
+
+
+## يحفظ موضع الخريطة مع التقدّم حتى يعود إليه في التشغيل التالي
+func _remember_map_scroll() -> void:
+	_progress.set_value("ui", "map_scroll", _map_scroll)
+	_progress.set_value("ui", "target", _last_target)
+	_save_progress()
 
 
 func _make_map_node(el: Dictionary, unlocked: bool, wc: Color, done: bool, parent: Control) -> Dictionary:
@@ -820,6 +937,7 @@ func _refresh_map() -> void:
 		for key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_disabled_color"]:
 			_map_resume.add_theme_color_override(key, on_color)
 	_map_resume.visible = target.x >= 1
+	_map_resume.disabled = false
 	# رؤوس العوالم
 	for hd in _map_headers:
 		var w2: int = hd["world"]
@@ -872,6 +990,34 @@ func _background() -> ColorRect:
 	return bg
 
 
+## شريط صغير يظهر أسفل الشاشة ثم يتلاشى (تأكيد إجراء)
+func _toast(text: String) -> void:
+	var holder := CenterContainer.new()
+	holder.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	holder.offset_left = -150
+	holder.offset_right = 150
+	holder.offset_top = -152
+	holder.offset_bottom = -112
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(holder)
+	var p := PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := Ui.flat(Color("3E3A34"), 16)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	p.add_theme_stylebox_override("panel", sb)
+	holder.add_child(p)
+	p.add_child(Ui.label(text, 14, Color.WHITE))
+	holder.modulate.a = 0.0
+	var tw := holder.create_tween()
+	tw.tween_property(holder, "modulate:a", 1.0, 0.15)
+	tw.tween_interval(1.2)
+	tw.tween_property(holder, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(holder.queue_free)
+
+
 ## وميض هادئ متكرر على المستوى الحالي فقط
 func _pulse_loop(node: Control) -> void:
 	if node.has_meta("pulse_loop"):
@@ -887,6 +1033,7 @@ func _pulse_loop(node: Control) -> void:
 # ============ المستوى ============
 
 func _start_level(world_id: int, index: int) -> void:
+	_remember_map_scroll()
 	_world = world_id
 	_level = index
 	_mistakes = 0
@@ -1207,6 +1354,8 @@ func _show_pause() -> void:
 		return
 	Ui.trace("pause")
 	Ui.stop_speech()
+	# وقت شاشة الإيقاف ليس وقت لعب
+	_bank_time()
 	get_tree().paused = true
 	var overlay := Control.new()
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1261,6 +1410,8 @@ func _close_pause() -> void:
 		_pause_layer.queue_free()
 	_pause_layer = null
 	get_tree().paused = false
+	# لا تُحسب مدة الإيقاف لعبًا
+	_session_start = Time.get_ticks_msec()
 
 
 # ============ الإعدادات (للوالدين) ============
@@ -1271,6 +1422,7 @@ func _show_settings(keep_scroll: bool = false) -> void:
 	_bank_time()
 	Ui.trace("settings")
 	Ui.reset_voices()
+	_remember_map_scroll()
 	if not keep_scroll:
 		_settings_scroll = 0
 	var root := Control.new()
@@ -1790,6 +1942,9 @@ func _preview_build(area: Control, game_id: String, state: Dictionary, fx: Contr
 func _progress_dict() -> Dictionary:
 	var out := {}
 	for section in _progress.get_sections():
+		# رمز الوالدين لا يُصدَّر أبدًا
+		if str(section) == "parent":
+			continue
 		var d := {}
 		for key in _progress.get_section_keys(section):
 			d[key] = _progress.get_value(section, key)
@@ -1802,6 +1957,7 @@ func _export_progress() -> void:
 	_progress.set_value("backup", "last_export", Time.get_datetime_string_from_system(false, true))
 	_save_progress()
 	Ui.sfx(self, "sparkle")
+	_toast("تم تصدير التقدّم")
 
 
 func _import_progress() -> void:
@@ -1810,8 +1966,8 @@ func _import_progress() -> void:
 		_settings_note = "النص غير صالح"
 		_show_settings(true)
 		return
-	# أقسام معروفة فقط
-	var allowed := ["stars", "resume", "settings", "games", "child", "parent", "debug", "ui", "backup", "stats", "mixups", "sessions"]
+	# أقسام معروفة فقط (والرمز لا يُستورد أبدًا)
+	var allowed := ["stars", "resume", "settings", "games", "child", "debug", "ui", "backup", "stats", "mixups", "sessions"]
 	var fresh := ConfigFile.new()
 	for section in data:
 		if not allowed.has(str(section)):
@@ -1985,6 +2141,7 @@ func _parent_settings(box: VBoxContainer) -> void:
 	copy_sum.pressed.connect(func() -> void:
 		DisplayServer.clipboard_set(_summary_text())
 		Ui.sfx(self, "sparkle")
+		_toast("تم النسخ")
 	)
 	var export_b := Ui.button("تصدير التقدّم", Ui.SKY, Color.WHITE, 16)
 	_full_width_button(box, export_b)
@@ -2217,12 +2374,17 @@ func _pin_pad(title: String, check: Callable) -> void:
 		dots_row.add_child(dot)
 		dots.append(dot)
 	var code := [""]
+	var attempts := [0]
+	var locked := [false]
+	var keys: Array = []
+	var lock_label := Ui.label("", 13, Ui.CORAL)
+	col.add_child(lock_label)
 	var refresh := func() -> void:
 		for i in 4:
 			var on: bool = i < str(code[0]).length()
 			(dots[i] as Panel).add_theme_stylebox_override("panel", Ui.flat(Ui.SKY if on else Color("EFE8DE"), 8))
 	var press := func(d: String) -> void:
-		if str(code[0]).length() >= 4:
+		if locked[0] or str(code[0]).length() >= 4:
 			return
 		code[0] = str(code[0]) + d
 		refresh.call()
@@ -2236,6 +2398,32 @@ func _pin_pad(title: String, check: Callable) -> void:
 				var tw := dots_row.create_tween()
 				tw.tween_property(dots_row, "modulate", Color(1.0, 0.55, 0.55), 0.1)
 				tw.tween_property(dots_row, "modulate", Color.WHITE, 0.25)
+				# تأخير بعد كل خمس محاولات خاطئة
+				attempts[0] += 1
+				if attempts[0] >= 5:
+					attempts[0] = 0
+					locked[0] = true
+					for k in keys:
+						if is_instance_valid(k):
+							(k as Button).disabled = true
+					var left := [10]
+					lock_label.text = "انتظري %d ثانية" % left[0]
+					var lt := Timer.new()
+					lt.wait_time = 1.0
+					overlay.add_child(lt)
+					lt.timeout.connect(func() -> void:
+						left[0] -= 1
+						if left[0] <= 0:
+							lt.stop()
+							locked[0] = false
+							lock_label.text = ""
+							for k in keys:
+								if is_instance_valid(k):
+									(k as Button).disabled = false
+						else:
+							lock_label.text = "انتظري %d ثانية" % left[0]
+					)
+					lt.start()
 	var grid := GridContainer.new()
 	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 8)
@@ -2246,6 +2434,7 @@ func _pin_pad(title: String, check: Callable) -> void:
 		var key := Ui.button(str(k), Color("F6F0E8"), Ui.INK, 20)
 		key.custom_minimum_size = Vector2(62, 46)
 		grid.add_child(key)
+		keys.append(key)
 		var digit := str(k)
 		key.pressed.connect(func() -> void: press.call(digit))
 	var clear := Ui.button("مسح", Color("F6F0E8"), Ui.INK_SOFT, 14)
