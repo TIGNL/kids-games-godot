@@ -80,3 +80,16 @@ func _draw() -> void:
 				c + Vector2(-s * 0.16, s * 0.26),
 				c + Vector2(s * 0.3, 0.0),
 			]), color)
+		"home":
+			draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-s * 0.36, s * 0.02),
+				c + Vector2(0.0, -s * 0.32),
+				c + Vector2(s * 0.36, s * 0.02),
+			]), color)
+			draw_rect(Rect2(c + Vector2(-s * 0.24, s * 0.02), Vector2(s * 0.48, s * 0.28)), color, true)
+		"replay":
+			draw_arc(c, s * 0.3, -PI * 0.35, PI * 1.55, 28, color, maxf(2.0, s * 0.1), true)
+			var rp := c + Vector2(cos(PI * 1.55), sin(PI * 1.55)) * s * 0.3
+			var rt := Vector2(-sin(PI * 1.55), cos(PI * 1.55)) * s * 0.14
+			var rn := Vector2(cos(PI * 1.55), sin(PI * 1.55)) * s * 0.12
+			draw_colored_polygon(PackedVector2Array([rp + rt, rp - rt * 0.2 + rn, rp - rt * 0.2 - rn]), color)
