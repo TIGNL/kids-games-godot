@@ -1657,6 +1657,16 @@ func _section(box: VBoxContainer, title: String, build: Callable) -> void:
 	)
 
 
+## يحفظ الأقسام المفتوحة لتبقى كذلك بعد إغلاق التطبيق
+func _save_sections() -> void:
+	var parts := PackedStringArray()
+	for k in _open_sections:
+		if bool(_open_sections[k]):
+			parts.append(str(k))
+	_progress.set_value("ui", "sections", ",".join(parts))
+	_save_progress()
+
+
 func _slider_row(title: String, value: float, cb: Callable, minv: float = 0.0, maxv: float = 100.0, step: float = 5.0, commit: Callable = Callable()) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -2028,8 +2038,8 @@ func _import_progress() -> void:
 		var st = data.get("stars", {})
 		var se = data.get("sessions", {})
 		var ch = data.get("child", {})
-		var stars_n := st.size() if typeof(st) == TYPE_DICTIONARY else 0
-		var sess_n := se.size() if typeof(se) == TYPE_DICTIONARY else 0
+		var stars_n: int = st.size() if typeof(st) == TYPE_DICTIONARY else 0
+		var sess_n: int = se.size() if typeof(se) == TYPE_DICTIONARY else 0
 		var nm := str(ch.get("name", "")) if typeof(ch) == TYPE_DICTIONARY else ""
 		_settings_note = "معاينة: %d مستوى، %d جلسة، الاسم: %s — اضغطي مرة أخرى للتطبيق" % [stars_n, sess_n, nm if nm != "" else "بلا"]
 		_show_settings(true)
