@@ -1,0 +1,110 @@
+name: web
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup export templates
+        run: |
+          mkdir -vp ~/.local/share/godot/export_templates
+          if [ "$HOME" != "/root" ] && [ -d /root/.local/share/godot/export_templates ]; then
+            cp -rn /root/.local/share/godot/export_templates/. ~/.local/share/godot/export_templates/
+          fi
+
+      - name: Import project
+        run: godot --headless --path . --import
+
+      - name: Headless tests
+        run: godot --headless --path . -s res://tests/run_tests.gd
+
+      - name: Cache web export templates
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/godot/export_templates/4.3.stable/web_nothreads_*.zip
+          key: godot-web-nothreads-4.3-stable
+
+      - name: Fetch web export templates (no threads)
+        run: |
+          TPL=~/.local/share/godot/export_templates/4.3.stable
+          mkdir -p "$TPL"
+          if [ ! -f "$TPL/web_nothreads_release.zip" ]; then
+            curl -sSL -o /tmp/templates.tpz https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+            cd /tmp && unzip -o -j templates.tpz "templates/web_nothreads_release.zip" "templates/web_nothreads_debug.zip" -d "$TPL"
+          fi
+          ls "$TPL" | grep web
+
+      - name: Export web build
+        run: |
+          mkdir -vp build/web
+          godot --headless --export-release "Web" build/web/index.html
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: export
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  test:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cache Playwright browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-1.49.0
+
+      - name: Install Playwright
+        run: |
+          cd tests/web
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Browser smoke test (engine boots, no JS errors)
+        env:
+          WEB_URL: https://tignl.github.io/kids-games-godot/
+          SHOTS_DIR: shots/smoke
+        run: node tests/web/smoke.mjs
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-test-results
+          path: shots
+          if-no-files-found: warn

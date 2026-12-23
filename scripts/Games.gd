@@ -905,16 +905,34 @@ class Floater extends Button:
 	var phase := 0.0
 	var base_x := 0.0
 	var t := 0.0
+	var age := 0.0
+	var straight := false
 	var on_gone: Callable = Callable()
+
+	## هروب فوري بعد ضغطة خاطئة: سرعة قصوى ومسار مستقيم بلا تمايل
+	func flee() -> void:
+		speed = 340.0
+		straight = true
+		sway_amp = 0.0
 
 	func _ready() -> void:
 		set_process(true)
 
 	func _process(delta: float) -> void:
 		t += delta
+		age += delta
 		position.y -= speed * delta
 		var max_x := maxf(0.0, get_parent_area_size().x - size.x)
-		position.x = clampf(base_x + sin(t * sway_speed + phase) * sway_amp, 0.0, max_x)
+		if straight:
+			position.x = clampf(base_x, 0.0, max_x)
+		else:
+			position.x = clampf(base_x + sin(t * sway_speed + phase) * sway_amp, 0.0, max_x)
+		# ظهور متدرّج عند دخوله من الأسفل واختفاء متدرّج عند القمة
+		var a := clampf(age / 0.42, 0.0, 1.0)
+		var above := position.y + size.y
+		if above < 64.0:
+			a = minf(a, clampf(above / 64.0, 0.0, 1.0))
+		modulate.a = a
 		if position.y < -size.y - 30.0:
 			set_process(false)
 			if on_gone.is_valid():
@@ -942,6 +960,8 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# تقصّ عند حدود الصندوق: يظهر البالون تدريجيًا من أسفله ويختفي عند أعلاه
+	box.clip_contents = true
 	root.add_child(box)
 
 	var rng := RandomNumberGenerator.new()
@@ -975,7 +995,7 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 		b.phase = phase
 		b.sway_amp = rng.randf_range(6.0, 14.0)
 		b.sway_speed = rng.randf_range(1.0, 1.8)
-		b.speed = rng.randf_range(34.0, 46.0)
+		b.speed = rng.randf_range(70.0, 90.0)
 		if is_balloon:
 			b.custom_minimum_size = Vector2(78, 132)
 			b.size = Vector2(78, 132)
@@ -1040,7 +1060,8 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 		if h <= 0.0:
 			h = 340.0
 		b.base_x = rng.randf_range(2.0, maxf(2.0, w - b.size.x - 2.0))
-		b.position = Vector2(b.base_x, h - 4.0)
+		b.position = Vector2(b.base_x, h)
+		b.modulate.a = 0.0
 		live.append(b)
 		var is_right := int(el["id"]) == int(element["id"])
 		b.on_gone = func() -> void: live.erase(b)
@@ -1069,17 +1090,11 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 					Ui.say(Content.success_line(world_id, element))
 					_later(box, 0.6, on_done)
 			else:
-				# خاطئ: لا تُفرقع، بل تهرب أسرع مع كل ضغطة
+				# خاطئ: لا تُفرقع، بل تهرب فورًا بسرعة قصوى في مسار مستقيم
 				Ui.sfx(b, "pop", 0.6)
 				Ui.say(str(el["label"]))
 				on_mistake.call()
-				var dir := 1.0 if b.base_x < (box.size.x - b.size.x) * 0.5 else -1.0
-				if rng.randf() < 0.25:
-					dir = 0.0
-				b.base_x = clampf(b.base_x + dir * 46.0, 0.0, maxf(0.0, box.size.x - b.size.x))
-				b.speed = minf(b.speed * 1.5, 120.0)
-				b.sway_speed *= 1.3
-				b.sway_amp = minf(b.sway_amp + 8.0, 46.0)
+				b.flee()
 		)
 	spawn_timer.timeout.connect(spawn)
 	# أول دفعة بعد معرفة الحجم الحقيقي للصندوق
@@ -1096,7 +1111,7 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 	return root
 
 
-## اختيار عنصر لبالون: عنصر المستوى الحالي بضعف احتمال كل عنصر آخر
+## اختيار عنصر لبالون: عنصر المستوى الحالي بنصف الظهور، والبقية بالتساوي
 static func _weighted_element(els: Array, element: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	var others: Array = []
 	for e in els:
@@ -1104,10 +1119,9 @@ static func _weighted_element(els: Array, element: Dictionary, rng: RandomNumber
 			others.append(e)
 	if others.is_empty():
 		return element
-	var r := rng.randf() * (2.0 + float(others.size()))
-	if r < 2.0:
+	if rng.randf() < 0.5:
 		return element
-	return others[mini(int(r - 2.0), others.size() - 1)]
+	return others[rng.randi_range(0, others.size() - 1)]
 
 
 # ============ 6) ذاكرة البطاقات (معاينة سريعة) ============

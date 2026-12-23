@@ -123,6 +123,7 @@ var _sticky_label: Label = null
 var _fade_edge: Control = null
 var _current_node_y := -1.0
 var _last_target := ""
+var _map_scroll_token := 0
 var _map_armed := false
 var _load_failed := false
 var _echo_mode := false
@@ -793,10 +794,9 @@ func _build_map() -> void:
 		scenery.reserved = bands
 		if not placed[0]:
 			placed[0] = true
-			if follow and cur_py[0] >= 0.0:
-				scroll.scroll_vertical = _center_scroll(cur_py[0])
-			else:
-				scroll.scroll_vertical = _map_scroll
+			# نؤجل ضبط موضع البداية حتى يستقر حجم العرض (وإلا حسب على ارتفاع صغير)
+			_map_scroll_token += 1
+			_settle_initial_scroll.call_deferred(cur_py[0], follow, _map_scroll_token)
 		if _fade_edge != null and is_instance_valid(_fade_edge):
 			_fade_edge.visible = map.size.y > scroll.size.y + 4.0
 	map.resized.connect(layout)
@@ -861,6 +861,24 @@ func _world_ratio(w: int) -> float:
 		if _stars_for(w, k + 1) > 0:
 			dn += 1
 	return float(dn) / maxf(1.0, float(els.size()))
+
+
+## يضبط موضع الخريطة عند أول فتح بعد أن يستقر حجم العرض، ويحدّث العنوان اللاصق
+func _settle_initial_scroll(node_y: float, follow: bool, token: int) -> void:
+	if not is_inside_tree():
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if token != _map_scroll_token or _map_scroll_control == null or not is_instance_valid(_map_scroll_control):
+		return
+	var want := _map_scroll
+	if follow and node_y >= 0.0:
+		want = _center_scroll(node_y)
+	_map_scroll_control.scroll_vertical = want
+	_map_scroll = want
+	_update_world_marks(float(want))
+	if _fade_edge != null and is_instance_valid(_fade_edge) and _map_control != null and is_instance_valid(_map_control):
+		_fade_edge.visible = _map_control.size.y > _map_scroll_control.size.y + 4.0
 
 
 ## موضع تمرير يجعل خانة المستوى في منتصف الشاشة إن أمكن
@@ -1003,7 +1021,10 @@ func _refresh_map() -> void:
 	for item in _map_nodes:
 		if bool(item["done"]):
 			done_n += 1
-	_map_fold.text = ("إظهار المنجز (%d)" % done_n) if _folded else "إخفاء المنجز"
+	if _folded:
+		_map_fold.text = ("إظهار المنجز (%d)" % done_n) if done_n > 0 else "إظهار المنجز"
+	else:
+		_map_fold.text = "إخفاء المنجز"
 	# التحية تبقى صادقة إن تغيّر الاسم
 	if _hello_label != null and is_instance_valid(_hello_label):
 		if Ui.child_name == "":

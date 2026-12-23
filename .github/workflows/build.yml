@@ -1,13 +1,13 @@
 name: build
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   export:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     container:
       image: barichello/godot-ci:4.3
     steps:
@@ -45,8 +45,14 @@ jobs:
             sed -i "s|^keystore/release_password=.*|keystore/release_password=\"$KEYSTORE_PASSWORD\"|" export_presets.cfg
             echo "signing from secrets"
           else
-            echo "no signing secrets; using the committed keystore"
+            echo "no signing secrets"
           fi
+
+      - name: Import project
+        run: godot --headless --path . --import
+
+      - name: Headless tests
+        run: godot --headless --path . -s res://tests/run_tests.gd
 
       - name: Export APK
         run: |
@@ -58,3 +64,11 @@ jobs:
         with:
           name: kids-godot-apk
           path: build/kids-godot.apk
+
+      - name: Publish APK (stable link)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: latest
+          make_latest: true
+          files: build/kids-godot.apk
