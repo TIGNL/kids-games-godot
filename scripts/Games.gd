@@ -2,7 +2,7 @@ class_name Games
 extends RefCounted
 
 ## الألعاب السبع — مطابقة لنسخة Compose الأصلية.
-## القياسات بوحدات ≈ dp (الشاشة 360×640).
+## القياسات بوحدات ≈ dp (الشاشة الأفقية 640×360).
 
 const CUP_COLOR := Color("FFB74D")
 const CUP_RIM := Color("FFA726")
@@ -142,7 +142,7 @@ class ConfettiView extends Control:
 	func _process(delta: float) -> void:
 		_t += delta
 		# تستمر القصاصات بنوها الكامل حتى تهبط خارج الشاشة
-		var limit := maxf(size.y, 640.0) + 40.0
+		var limit := size.y + 80.0
 		var alive := false
 		for p in pieces:
 			if _t < float(p["delay"]):
@@ -367,18 +367,18 @@ static func _burst(fx: Control, global_pos: Vector2, element: Dictionary) -> voi
 	cv.burst(global_pos - fx.global_position, element)
 
 
-# ============ 1) اختر الصحيح — 4 خيارات (2×2) ============
+# ============ 1) اختر الصحيح — 4 خيارات في صف أفقي ============
 
 static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	Ui.say("اضغطي على %s" % element["label"])
-	var root := _column(16)
-	var prompt := Ui.label("أين %s؟" % element["label"], 24)
+	var root := _column(10)
+	var prompt := Ui.label("أين %s؟" % element["label"], 22)
 	root.add_child(prompt)
 	Ui.speakable(prompt, "أين %s؟" % element["label"])
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 12)
+	grid.add_theme_constant_override("v_separation", 8)
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	root.add_child(grid)
 	var answered := [false]
@@ -625,13 +625,21 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 		var h := board.size.y
 		if w <= 0.0 or h <= 0.0:
 			return
-		var s: float = minf(minf((w - 16.0) / 2.0, (h - 140.0) / 2.0), 170.0)
-		s = maxf(s, 72.0)
-		var cx := w * 0.5
-		target.position = Vector2(cx - s * 0.5, 0.0)
+		# صف أفقي: الهدف ثم البلاطتان بجانبه (أوسع للّمس على الشاشة العرضية)
+		var s: float = minf(h - 12.0, (w - 96.0) / 3.0)
+		s = clampf(s, 72.0, 170.0)
+		var gap: float = clampf((w - 3.0 * s) / 2.0, 12.0, 56.0)
+		if 3.0 * s + 2.0 * gap > w:
+			gap = maxf(8.0, (w - 3.0 * s) / 2.0)
+		var start: float = maxf(0.0, (w - (3.0 * s + 2.0 * gap)) * 0.5)
+		var ty: float = maxf(0.0, (h - s) * 0.5)
+		target.position = Vector2(w - start - s, ty)
 		target.size = Vector2(s, s)
-		home[0] = Vector2(cx - 8.0 - s, s + 16.0)
-		home[1] = Vector2(cx + 8.0, s + 16.0)
+		if is_instance_valid(silhouette):
+			silhouette.pivot_offset = Vector2(46.0, 46.0)
+			silhouette.scale = Vector2.ONE * clampf(s / 92.0, 0.55, 1.0)
+		home[0] = Vector2(target.position.x - gap - s, ty)
+		home[1] = Vector2(home[0].x - gap - s, ty)
 		for i in 2:
 			var t: Panel = tile_nodes[i]
 			t.size = Vector2(s, s)
@@ -656,17 +664,25 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 
 static func complete(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	Ui.say("أين %s؟ انظري جيداً" % element["label"])
-	var root := _column(6)
-	var prompt := Ui.label("انظري أين %s؟" % element["label"], 24)
+	var root := _column(4)
+	var prompt := Ui.label("انظري أين %s؟" % element["label"], 22)
 	root.add_child(prompt)
 	Ui.speakable(prompt, "انظري أين %s؟" % element["label"])
 
-	# العرضة العلوية: يرى الطفل العنصر قبل التمويه ثم تختفي
+	# العرضة قبل التمويه: العنصر يمينًا والكؤوس يسارًا (تخطيط عرضي)
+	var cup_h := 118.0
+	var lift_y := -92.0
+	var side_w := 124.0
+	var stage := Control.new()
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(stage)
+
+	# العرضة: يرى الطفل العنصر قبل التمويه ثم تختفي
 	var top_holder := Control.new()
-	top_holder.custom_minimum_size = Vector2(0, 104)
-	top_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(top_holder)
+	stage.add_child(top_holder)
 	var top_center := CenterContainer.new()
 	top_center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -676,10 +692,8 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 	top_center.add_child(top_el)
 
 	var arena := Control.new()
-	arena.custom_minimum_size = Vector2(0, 230)
-	arena.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	arena.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(arena)
+	stage.add_child(arena)
 
 	# العنصر تحت الكأس الصحيح (كأس رقم 1) — يُرى من خلال الزجاج الشفاف
 	var element_holder := Control.new()
@@ -732,6 +746,8 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 		# وضع الكأس1 أثناء الرفع/الكشف — يقرأه layout حتى لا يقفز
 		"cup1_y": [0.0],
 		"cup1_rot": [0.0],
+		"cup_h": cup_h,
+		"lift_y": lift_y,
 	}
 
 	for cup_id in 3:
@@ -751,11 +767,12 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 		var slots: Array = st["slots"]
 		var cy: Array = st["cup1_y"]
 		var cr: Array = st["cup1_rot"]
+		var ch: float = float(st["cup_h"])
 		for cid2 in 3:
 			var cb: Button = cups[cid2]
 			var slot: int = slots.find(cid2)
-			cb.size = Vector2(slot_w, 150.0)
-			cb.pivot_offset = Vector2(slot_w * 0.5, 75.0)
+			cb.size = Vector2(slot_w, ch)
+			cb.pivot_offset = Vector2(slot_w * 0.5, ch * 0.5)
 			var y := 0.0
 			var rot := 0.0
 			if cid2 == 1:
@@ -765,7 +782,7 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 			cb.rotation = rot
 		var eslot: int = slots.find(1)
 		element_holder.position = Vector2(eslot * slot_w, 0.0)
-		element_holder.size = Vector2(slot_w, 150.0)
+		element_holder.size = Vector2(slot_w, ch)
 
 	# انزلاق الكؤوس إلى خاناتها الجديدة بحركة ناعمة — تُتبع بالعين أثناء الخلط
 	var slide := func(dur: float) -> void:
@@ -791,7 +808,20 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 		tw2.tween_property(element_holder, "position", Vector2(eslot * slot_w, 0.0), dur)
 
 	st["slide"] = slide
+	# تخطيط المسرح: العرضة يمينًا والكؤوس يسارًا مع مساحة رفع فوق الكؤوس
+	var place_stage := func() -> void:
+		var sw := stage.size.x
+		var sh := stage.size.y
+		if sw <= 4.0 or sh <= 4.0:
+			return
+		top_holder.position = Vector2(sw - side_w, 0.0)
+		top_holder.size = Vector2(side_w, sh)
+		var head := absf(lift_y)
+		arena.position = Vector2(0.0, head)
+		arena.size = Vector2(maxf(0.0, sw - side_w - 8.0), maxf(0.0, sh - head))
+	stage.resized.connect(place_stage)
 	arena.resized.connect(layout)
+	place_stage.call_deferred()
 	layout.call_deferred()
 	_shell_run(st)
 	return root
@@ -821,11 +851,11 @@ static func _shell_run(st: Dictionary) -> void:
 	var cup1: Button = st["cups"][1]
 	var cy: Array = st["cup1_y"]
 	var cr: Array = st["cup1_rot"]
-	cy[0] = -118.0
+	cy[0] = float(st["lift_y"])
 	cr[0] = deg_to_rad(-8.0)
 	var lift := cup1.create_tween()
 	lift.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	lift.tween_property(cup1, "position", Vector2(cup1.position.x, -118.0), 0.45)
+	lift.tween_property(cup1, "position", Vector2(cup1.position.x, float(st["lift_y"])), 0.45)
 	lift.parallel().tween_property(cup1, "rotation", deg_to_rad(-8.0), 0.45)
 	await scene_tree.create_timer(1.1, false).timeout
 	if not is_instance_valid(arena):
@@ -881,11 +911,11 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 	# رفع الكأس كاملاً ليظهر العنصر تحته بوضوح
 	var cy: Array = st["cup1_y"]
 	var cr: Array = st["cup1_rot"]
-	cy[0] = -118.0
+	cy[0] = float(st["lift_y"])
 	cr[0] = deg_to_rad(-8.0)
 	var reveal := b.create_tween()
 	reveal.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	reveal.tween_property(b, "position", Vector2(b.position.x, -118.0), 0.45)
+	reveal.tween_property(b, "position", Vector2(b.position.x, float(st["lift_y"])), 0.45)
 	reveal.parallel().tween_property(b, "rotation", deg_to_rad(-8.0), 0.45)
 	Ui.sfx(b, "sparkle")
 	var fxv: Control = st.get("fx", null)
@@ -946,17 +976,24 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 	var world_color := Content.world_color(world)
 	var els := Content.elements_for(world_id)
 
-	var root := _column(8)
+	var root := _column(6)
 	var prompt_text := "انقري بالونات %s" % element["label"] if is_balloon else "انقري فقاعات %s" % element["label"]
 	Ui.say(prompt_text)
-	var prompt := Ui.label(prompt_text, 24)
-	root.add_child(prompt)
+	# رأس أفقي: التعليمة والعدّاد في صف واحد لتوفير ارتفاع اللعب
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 10)
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(header)
+	var prompt := Ui.label(prompt_text, 22)
+	prompt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(prompt)
 	Ui.speakable(prompt, prompt_text)
-	var counter := Ui.label("0 / 5", 30, world_color)
-	root.add_child(counter)
+	var counter := Ui.label("0 / 5", 26, world_color)
+	counter.custom_minimum_size = Vector2(92, 0)
+	header.add_child(counter)
 
 	var box := Control.new()
-	box.custom_minimum_size = Vector2(0, 340)
+	box.custom_minimum_size = Vector2(0, 120)
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1058,7 +1095,7 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 		if w <= 0.0:
 			w = 330.0
 		if h <= 0.0:
-			h = 340.0
+			h = 200.0
 		b.base_x = rng.randf_range(2.0, maxf(2.0, w - b.size.x - 2.0))
 		b.position = Vector2(b.base_x, h)
 		b.modulate.a = 0.0
@@ -1129,8 +1166,8 @@ static func _weighted_element(els: Array, element: Dictionary, rng: RandomNumber
 static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	var prompt_text := "انظري جيداً ثم ابحثي عن الزوج"
 	Ui.say(prompt_text)
-	var root := _column(12)
-	var prompt := Ui.label("احفظي البطاقات", 24)
+	var root := _column(8)
+	var prompt := Ui.label("احفظي البطاقات", 22)
 	prompt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(prompt)
@@ -1166,9 +1203,10 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 	root.add_child(preview_bar)
 	preview_bar.create_tween().tween_property(preview_bar, "value", 0.0, 2.4)
 	var grid := GridContainer.new()
-	grid.columns = 2 if total_cards == 4 else 3
-	grid.add_theme_constant_override("h_separation", 16 if total_cards == 4 else 10)
-	grid.add_theme_constant_override("v_separation", 16 if total_cards == 4 else 10)
+	# 4 بطاقات في صف أفقي واحد على الشاشة العرضية
+	grid.columns = total_cards if total_cards == 4 else 3
+	grid.add_theme_constant_override("h_separation", 14 if total_cards == 4 else 10)
+	grid.add_theme_constant_override("v_separation", 10)
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	root.add_child(grid)
 
@@ -1339,14 +1377,14 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 static func count(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	Ui.say("عُدي واحدة واحدة")
 	var count_n: int = int(element["id"]) if world_id == 3 else ((int(element["id"]) * 7) % 9) + 2
-	var root := _column(12)
-	var prompt := Ui.label("كم عددهم؟", 24)
+	var root := _column(4)
+	var prompt := Ui.label("كم عددهم؟", 22)
 	root.add_child(prompt)
 	Ui.speakable(prompt, "كم عددهم؟")
 
 	var rows_box := VBoxContainer.new()
 	rows_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	rows_box.add_theme_constant_override("separation", 10)
+	rows_box.add_theme_constant_override("separation", 8)
 	rows_box.custom_minimum_size = Vector2(330, 0)
 	rows_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	rows_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1361,14 +1399,14 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 		var row := HBoxContainer.new()
 		# 6 عناصر فأكثر: الصف الثاني يبدأ من اليسار مثل بداية الصف الأول
 		row.alignment = BoxContainer.ALIGNMENT_BEGIN if count_n > 5 else BoxContainer.ALIGNMENT_CENTER
-		row.add_theme_constant_override("separation", 10)
+		row.add_theme_constant_override("separation", 8)
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		rows_box.add_child(row)
 		var row_end: int = mini(row_start + 5, count_n)
 		for idx in range(row_start, row_end):
 			var cell := Control.new()
-			cell.custom_minimum_size = Vector2(58, 58)
-			cell.size = Vector2(58, 58)
+			cell.custom_minimum_size = Vector2(56, 56)
+			cell.size = Vector2(56, 56)
 			cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			row.add_child(cell)
 
@@ -1392,7 +1430,7 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 				center.add_child(Ui.element_view(element, 44))
 
 			var badge := Panel.new()
-			badge.position = Vector2(36, 0)
+			badge.position = Vector2(34, 0)
 			badge.size = Vector2(22, 22)
 			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			badge.add_theme_stylebox_override("panel", Ui.flat(Color("66BB6A"), 11))
@@ -1421,13 +1459,13 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 
 	# المنطقة السفلية: تلميح ثم خيارا الرقمين
 	var bottom := CenterContainer.new()
-	bottom.custom_minimum_size = Vector2(0, 104)
+	bottom.custom_minimum_size = Vector2(0, 116)
 	bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(bottom)
 	var stack := VBoxContainer.new()
 	stack.alignment = BoxContainer.ALIGNMENT_CENTER
-	stack.add_theme_constant_override("separation", 8)
+	stack.add_theme_constant_override("separation", 4)
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom.add_child(stack)
 	var tap_hint := Ui.label("انقري على كل واحدة لتحدّيها", 18, Ui.INK_SOFT)
@@ -1463,7 +1501,7 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 			var val: int = int(o)
 			var ob := Button.new()
 			ob.focus_mode = Control.FOCUS_NONE
-			ob.custom_minimum_size = Vector2(156, 104)
+			ob.custom_minimum_size = Vector2(168, 94)
 			var sb := Ui.flat(Color.WHITE, 22)
 			sb.shadow_color = Color(0, 0, 0, 0.10)
 			sb.shadow_size = 5

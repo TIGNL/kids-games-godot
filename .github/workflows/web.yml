@@ -51,6 +51,8 @@ jobs:
         run: |
           mkdir -vp build/web
           godot --headless --export-release "Web" build/web/index.html
+          cp web_version.json build/web/version.json
+          cat web_version.json
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

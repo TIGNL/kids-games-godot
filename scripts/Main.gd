@@ -1,7 +1,7 @@
 extends Control
 
-## الواجهة الكاملة: خريطة متعرّجة للمستويات، شاشة المستوى، والاحتفال.
-## القياسات بوحدات ≈ dp (الشاشة 360×640).
+## الواجهة الكاملة: خريطة أفقية (من اليمين إلى اليسار) للمستويات، شاشة المستوى، والاحتفال.
+## القياسات بوحدات ≈ dp (الشاشة الأفقية 640×360).
 
 const GAME_SEQUENCE := ["choose", "drag", "complete", "balloons", "bubbles", "memory", "count"]
 const GAME_TITLES := {
@@ -13,11 +13,12 @@ const GAME_TITLES := {
 	"memory": "ذاكرة البطاقات",
 	"count": "عدّ واختر العدد",
 }
-const MAP_OFFSETS := [0.0, 56.0, 80.0, 56.0, 0.0, -56.0, -80.0, -56.0]
-const NODE_SIZE := 90.0
-const NODE_STEP := 122.0
-const MAP_TOP := 30.0
-const MAP_BOTTOM := 112.0
+const MAP_OFFSETS := [0.0, 24.0, 36.0, 24.0, 0.0, -24.0, -36.0, -24.0]
+const NODE_SIZE := 84.0
+const NODE_STEP := 104.0
+const MAP_SIDE := 36.0
+const WORLD_GAP := 40.0
+const EMPTY_WORLD_W := 190.0
 
 
 class PathLine extends Control:
@@ -73,10 +74,11 @@ class FadeEdge extends Control:
 		var h := size.y
 		if w <= 0.0 or h <= 0.0:
 			return
-		var top := Color(bottom_color.r, bottom_color.g, bottom_color.b, 0.0)
+		# أفقية: معتمة عند اليسار (حيث يستمر المسار) وتتلاشى نحو اليمين
+		var clear := Color(bottom_color.r, bottom_color.g, bottom_color.b, 0.0)
 		draw_polygon(
 			PackedVector2Array([Vector2(0, 0), Vector2(w, 0), Vector2(w, h), Vector2(0, h)]),
-			PackedColorArray([top, top, bottom_color, bottom_color])
+			PackedColorArray([bottom_color, clear, clear, bottom_color])
 		)
 
 
@@ -96,7 +98,7 @@ var _pause_layer: Control = null
 var _celebration: Control = null
 var _in_level := false
 var _sequence: Array = []
-var _map_scroll := 0
+var _map_scroll := -1
 var _session_start := 0
 var _unlock_count := -1
 var _folded := true
@@ -121,7 +123,7 @@ var _map_layout := Callable()
 var _dot_rings: Array = []
 var _sticky_label: Label = null
 var _fade_edge: Control = null
-var _current_node_y := -1.0
+var _current_node_x := -1.0
 var _last_target := ""
 var _map_scroll_token := 0
 var _map_armed := false
@@ -202,7 +204,7 @@ func _apply_settings() -> void:
 	_unlock_count = int(_progress.get_value("debug", "unlock_count", -1))
 	_folded = bool(_progress.get_value("ui", "folded", true))
 	_last_target = str(_progress.get_value("ui", "target", ""))
-	_map_scroll = int(_progress.get_value("ui", "map_scroll", 0))
+	_map_scroll = int(_progress.get_value("ui", "map_scroll_x", -1))
 	_open_sections.clear()
 	for s in str(_progress.get_value("ui", "sections", "")).split(",", false):
 		if s != "":
@@ -457,30 +459,58 @@ func _build_map() -> void:
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 14)
-	margin.add_theme_constant_override("margin_right", 14)
-	margin.add_theme_constant_override("margin_top", 10)
-	margin.add_theme_constant_override("margin_bottom", 0)
+	margin.add_theme_constant_override("margin_left", 10)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_top", 6)
+	margin.add_theme_constant_override("margin_bottom", 6)
 	root.add_child(margin)
 
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 4)
 	margin.add_child(col)
 
+	# الصف الأول: العنوان + التحية + عنوان العالم الحالي + الإعدادات
 	var title_row := HBoxContainer.new()
 	title_row.add_theme_constant_override("separation", 8)
 	col.add_child(title_row)
-	var app_title := Ui.label("ألعابي التعليمية", 34)
-	app_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var app_title := Ui.label("ألعابي التعليمية", 26)
+	app_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	title_row.add_child(app_title)
+
+	# تحية قصيرة باسم الطفلة عند فتح التطبيق
+	var hello := Ui.label("مرحبًا يا %s" % Ui.child_name, 14, Ui.INK_SOFT)
+	hello.visible = Ui.child_name != ""
+	hello.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hello.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title_row.add_child(hello)
+	_hello_label = hello
+	if hello.visible:
+		var htw := hello.create_tween()
+		htw.tween_interval(4.0)
+		htw.tween_property(hello, "modulate:a", 0.0, 0.6)
+		htw.tween_callback(hello.hide)
+
+	# عنوان العالم الحالي يبقى مثبتًا أثناء التمرير
+	var sticky_panel := PanelContainer.new()
+	sticky_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sticky_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sticky_sb := Ui.flat(Color("FFFBF4"), 12, 2, Ui.LINE)
+	sticky_sb.content_margin_left = 10
+	sticky_sb.content_margin_right = 10
+	sticky_sb.content_margin_top = 3
+	sticky_sb.content_margin_bottom = 3
+	sticky_panel.add_theme_stylebox_override("panel", sticky_sb)
+	title_row.add_child(sticky_panel)
+	_sticky_label = Ui.label("", 14, Ui.INK_SOFT)
+	sticky_panel.add_child(_sticky_label)
 
 	# زر الإعدادات (للوالدين): ضغطة مطوّلة ثم رمز
 	var gear := Ui.button("", Color.WHITE, Ui.INK_SOFT, 20)
-	gear.custom_minimum_size = Vector2(44, 44)
+	gear.custom_minimum_size = Vector2(40, 40)
 	gear.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	gear.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 22))
-	gear.add_theme_stylebox_override("hover", Ui.flat(Color("F5EFE6"), 22))
-	gear.add_theme_stylebox_override("pressed", Ui.flat(Color("EFE8DE"), 22))
+	gear.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 20))
+	gear.add_theme_stylebox_override("hover", Ui.flat(Color("F5EFE6"), 20))
+	gear.add_theme_stylebox_override("pressed", Ui.flat(Color("EFE8DE"), 20))
 	title_row.add_child(gear)
 	var gear_center := CenterContainer.new()
 	gear_center.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -512,39 +542,19 @@ func _build_map() -> void:
 		hold_ring.set_frac(0.0)
 	)
 
-	# تحية قصيرة باسم الطفلة عند فتح التطبيق
-	var hello := Ui.label("مرحبًا يا %s" % Ui.child_name, 17, Ui.INK_SOFT)
-	hello.visible = Ui.child_name != ""
-	col.add_child(hello)
-	_hello_label = hello
-	if hello.visible:
-		var htw := hello.create_tween()
-		htw.tween_interval(4.0)
-		htw.tween_property(hello, "modulate:a", 0.0, 0.6)
-		htw.tween_callback(hello.hide)
-
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	scroll.get_v_scroll_bar().value_changed.connect(func(v: float) -> void:
-		_map_scroll = int(v)
-		_update_world_marks(v)
-		# لا تغطي زر «أكمل» مستوى أثناء التمرير
-		if _map_resume != null and is_instance_valid(_map_resume) and _map_resume.modulate.a > 0.4:
-			_map_resume.modulate.a = 0.25
-			_fade_resume_later()
-	)
-
-	# شريط الأدوات: طي المنجز + مصغّر العوالم
+	# الصف الثاني: طي المنجز + مصغّر العوالم
 	var tools := HBoxContainer.new()
 	tools.add_theme_constant_override("separation", 8)
 	col.add_child(tools)
-	var fold := Ui.button("إظهار المنجز" if _folded else "إخفاء المنجز", Color.WHITE, Ui.INK_SOFT, 15)
-	fold.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fold.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 18, 2, Ui.LINE))
-	fold.add_theme_stylebox_override("hover", Ui.flat(Color("FFFBF4"), 18, 2, Ui.LINE))
-	fold.add_theme_stylebox_override("pressed", Ui.flat(Color("F5EEE4"), 18, 2, Ui.LINE))
+	var fold := Ui.button("إظهار المنجز" if _folded else "إخفاء المنجز", Color.WHITE, Ui.INK_SOFT, 13)
+	fold.custom_minimum_size = Vector2(0, 30)
+	for key in ["normal", "hover", "pressed"]:
+		var fsb := Ui.flat(Color.WHITE if key == "normal" else (Color("FFFBF4") if key == "hover" else Color("F5EEE4")), 14, 2, Ui.LINE)
+		fsb.content_margin_left = 10
+		fsb.content_margin_right = 10
+		fsb.content_margin_top = 4
+		fsb.content_margin_bottom = 4
+		fold.add_theme_stylebox_override(key, fsb)
 	tools.add_child(fold)
 	fold.pressed.connect(func() -> void:
 		if _folded:
@@ -557,28 +567,29 @@ func _build_map() -> void:
 	dots.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tools.add_child(dots)
 	_dot_rings = []
+	_dot_buttons = []
 	for w in range(1, Content.WORLDS.size() + 1):
 		var dot_color := Color.html(str(Content.COLOR_ELEMENTS[(w - 1) % Content.COLOR_ELEMENTS.size()]["color"]))
 		var holder := Control.new()
-		holder.custom_minimum_size = Vector2(32, 32)
+		holder.custom_minimum_size = Vector2(28, 28)
 		holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		dots.add_child(holder)
 		var ring := Panel.new()
 		ring.set_anchors_preset(Control.PRESET_FULL_RECT)
 		ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		ring.add_theme_stylebox_override("panel", Ui.flat(Color.TRANSPARENT, 16, 2, Ui.INK_SOFT))
+		ring.add_theme_stylebox_override("panel", Ui.flat(Color.TRANSPARENT, 14, 2, Ui.INK_SOFT))
 		ring.visible = false
 		holder.add_child(ring)
 		var dot := Button.new()
 		dot.focus_mode = Control.FOCUS_NONE
 		dot.set_anchors_preset(Control.PRESET_FULL_RECT)
-		dot.offset_left = 5
-		dot.offset_top = 5
-		dot.offset_right = -5
-		dot.offset_bottom = -5
-		dot.add_theme_stylebox_override("normal", Ui.flat(dot_color, 11))
-		dot.add_theme_stylebox_override("hover", Ui.flat(dot_color.lightened(0.1), 11))
-		dot.add_theme_stylebox_override("pressed", Ui.flat(dot_color.darkened(0.1), 11))
+		dot.offset_left = 4
+		dot.offset_top = 4
+		dot.offset_right = -4
+		dot.offset_bottom = -4
+		dot.add_theme_stylebox_override("normal", Ui.flat(dot_color, 10))
+		dot.add_theme_stylebox_override("hover", Ui.flat(dot_color.lightened(0.1), 10))
+		dot.add_theme_stylebox_override("pressed", Ui.flat(dot_color.darkened(0.1), 10))
 		dot.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 		holder.add_child(dot)
 		_dot_rings.append(ring)
@@ -586,42 +597,41 @@ func _build_map() -> void:
 		var wi := w - 1
 		dot.pressed.connect(func() -> void:
 			Ui.say(str(Content.world_of(wi + 1)["title"]))
-			if wi < _world_offsets.size():
-				scroll.scroll_vertical = int(_world_offsets[wi])
+			if wi < _world_offsets.size() and _map_scroll_control != null and is_instance_valid(_map_scroll_control):
+				_map_scroll_control.scroll_horizontal = _scroll_for_center(float(_world_offsets[wi]))
 		)
 
-	# عنوان العالم الحالي يبقى مثبتًا أثناء التمرير
-	var sticky_panel := PanelContainer.new()
-	sticky_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sticky_sb := Ui.flat(Color("FFFBF4"), 12, 2, Ui.LINE)
-	sticky_sb.content_margin_left = 10
-	sticky_sb.content_margin_right = 10
-	sticky_sb.content_margin_top = 3
-	sticky_sb.content_margin_bottom = 3
-	sticky_panel.add_theme_stylebox_override("panel", sticky_sb)
-	col.add_child(sticky_panel)
-	_sticky_label = Ui.label("", 14, Ui.INK_SOFT)
-	sticky_panel.add_child(_sticky_label)
+	# خريطة أفقية تُقرأ من اليمين إلى اليسار
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.get_h_scroll_bar().value_changed.connect(func(v: float) -> void:
+		_map_scroll = int(v)
+		_update_world_marks(v)
+		_update_fade_edge()
+		# لا تغطي زر «أكمل» مستوى أثناء التمرير
+		if _map_resume != null and is_instance_valid(_map_resume) and _map_resume.modulate.a > 0.4:
+			_map_resume.modulate.a = 0.25
+			_fade_resume_later()
+	)
 	col.add_child(scroll)
 
-	# حافة متلاشية أسفل الخريطة تدل على وجود مزيد
+	# حافة متلاشية يسار الخريطة تدل على وجود مزيد (المسار يمتد يسارًا)
 	var fade := FadeEdge.new()
-	fade.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	fade.offset_top = -26
+	fade.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	fade.offset_right = 28
 	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(fade)
 	_fade_edge = fade
 
-	# كل العوالم في تمرير واحد
-	var visible_levels := 0
-	for w in range(1, Content.WORLDS.size() + 1):
-		for i in Content.elements_for(w).size():
-			if not (_folded and _stars_for(w, i + 1) > 0):
-				visible_levels += 1
-
+	# كل العوالم في تمرير أفقي واحد
 	var map := Control.new()
-	map.custom_minimum_size = Vector2(0, MAP_TOP + Content.WORLDS.size() * 54.0 + visible_levels * NODE_STEP + MAP_BOTTOM)
+	map.custom_minimum_size = Vector2(640, 0)
 	map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	map.mouse_filter = Control.MOUSE_FILTER_PASS
 	scroll.add_child(map)
 
@@ -651,6 +661,7 @@ func _build_map() -> void:
 		frame.add_theme_stylebox_override("panel", Ui.flat(Color("FFFBF4"), 14, 2, wc))
 		map.add_child(frame)
 		var hb := HBoxContainer.new()
+		hb.layout_direction = Control.LAYOUT_DIRECTION_RTL
 		hb.add_theme_constant_override("separation", 8)
 		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		frame.add_child(hb)
@@ -715,11 +726,12 @@ func _build_map() -> void:
 			g += 1
 
 	var resume := Ui.button("أكمل", Content.world_color(Content.world_of(1)), Color.WHITE, 20)
-	resume.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	resume.offset_left = -110
-	resume.offset_right = 110
-	resume.offset_top = -96
-	resume.offset_bottom = -40
+	# أسفل اليسار حتى لا يغطي العقدة الحالية أو نجومها في المنتصف
+	resume.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	resume.offset_left = 16
+	resume.offset_right = 226
+	resume.offset_top = -54
+	resume.offset_bottom = -10
 	resume.visible = target.x >= 1
 	root.add_child(resume)
 	resume.pressed.connect(func() -> void:
@@ -727,16 +739,16 @@ func _build_map() -> void:
 		if t.x < 1:
 			return
 		var sp := _map_scroll_control
-		if _current_node_y < 0.0 or sp == null or not is_instance_valid(sp) or not sp.is_inside_tree():
+		if _current_node_x < 0.0 or sp == null or not is_instance_valid(sp) or not sp.is_inside_tree():
 			_start_level(t.x, t.y)
 			return
 		# انتقال سلس: يتسارع إن كانت الخانة بعيدة ويتباطأ عند الاقتراب
-		var want := _center_scroll(_current_node_y)
-		var dist := absf(float(want) - float(sp.scroll_vertical))
+		var want := _center_scroll_x(_current_node_x)
+		var dist := absf(float(want) - float(sp.scroll_horizontal))
 		resume.disabled = true
 		var tw := sp.create_tween()
 		tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-		tw.tween_property(sp, "scroll_vertical", want, clampf(0.3 + dist / 1600.0, 0.35, 1.2))
+		tw.tween_property(sp, "scroll_horizontal", want, clampf(0.3 + dist / 1600.0, 0.35, 1.2))
 		tw.tween_callback(func() -> void: _start_level(t.x, t.y))
 	)
 
@@ -745,30 +757,27 @@ func _build_map() -> void:
 	_last_target = tkey
 	_world_offsets.resize(Content.WORLDS.size())
 	var placed := [false]
-	var cur_py := [-1.0]
 	var layout := func() -> void:
 		var w := map.size.x
-		if w <= 0.0:
-			w = 332.0
-		var cx := w * 0.5
-		var y := MAP_TOP
+		var h := map.size.y
+		if w <= 0.0 or h <= 0.0:
+			return
+		var base_cy := 44.0 + maxf(0.0, h - 44.0) * 0.5
+		var cursor := w - MAP_SIDE
 		var pts: Array = []
 		var vi := 0
+		_current_node_x = -1.0
 		for wd in range(1, Content.WORLDS.size() + 1):
-			for hd in headers:
-				if int(hd["world"]) == wd:
-					var hn: Control = hd["node"]
-					hn.position = Vector2(14.0, y)
-					hn.size = Vector2(w - 28.0, 42.0)
-					_world_offsets[wd - 1] = y
-			y += 54.0
+			var seg_right := cursor
+			var placed_n := 0
 			for item in nodes:
 				if int(item["world"]) != wd or not bool(item["visible"]):
 					continue
 				var off: float = MAP_OFFSETS[vi % MAP_OFFSETS.size()]
 				vi += 1
-				var px: float = cx + off - NODE_SIZE * 0.5
-				var py: float = y
+				var cx := cursor - NODE_SIZE * 0.5
+				var py := base_cy + off - NODE_SIZE * 0.5
+				var px := cx - NODE_SIZE * 0.5
 				var b: Button = item["button"]
 				b.position = Vector2(px, py)
 				b.size = Vector2(NODE_SIZE, NODE_SIZE)
@@ -776,30 +785,35 @@ func _build_map() -> void:
 				if row != null:
 					row.position = Vector2(px, py + NODE_SIZE + 2.0)
 					row.size = Vector2(NODE_SIZE, 18.0)
-				pts.append(Vector2(cx + off, py + NODE_SIZE * 0.5))
+				pts.append(Vector2(cx, py + NODE_SIZE * 0.5))
 				if bool(item["current"]):
-					cur_py[0] = py
-					_current_node_y = py
+					_current_node_x = cx
 					ring.position = Vector2(px - 8.0, py - 8.0)
 					ring.size = Vector2(NODE_SIZE + 16.0, NODE_SIZE + 16.0)
 					_pulse_loop(ring)
 					ring.queue_redraw()
-				y += NODE_STEP
+				cursor -= NODE_STEP
+				placed_n += 1
+			if placed_n == 0:
+				cursor = seg_right - EMPTY_WORLD_W
+			for hd in headers:
+				if int(hd["world"]) == wd:
+					var hn: Control = hd["node"]
+					var hw: float = seg_right - cursor
+					hn.position = Vector2(cursor, 4.0)
+					hn.size = Vector2(hw, 34.0)
+					_world_offsets[wd - 1] = cursor + hw * 0.5
+			cursor -= WORLD_GAP
 		path.points = pts
 		path.queue_redraw()
-		var bands: Array = []
-		for hd in headers:
-			var hn: Control = hd["node"]
-			bands.append(Vector2(hn.position.y, hn.position.y + hn.size.y))
-		scenery.reserved = bands
 		if not placed[0]:
 			placed[0] = true
-			# نؤجل ضبط موضع البداية حتى يستقر حجم العرض (وإلا حسب على ارتفاع صغير)
+			# نؤجل ضبط موضع البداية حتى يستقر حجم العرض (وإلا حسب على عرض صغير)
 			_map_scroll_token += 1
-			_settle_initial_scroll.call_deferred(cur_py[0], follow, _map_scroll_token)
-		if _fade_edge != null and is_instance_valid(_fade_edge):
-			_fade_edge.visible = map.size.y > scroll.size.y + 4.0
+			_settle_initial_scroll.call_deferred(_current_node_x, follow, _map_scroll_token)
+		_update_fade_edge()
 	map.resized.connect(layout)
+	scroll.resized.connect(layout)
 	layout.call_deferred()
 
 	# النقر يبدأ المستوى، والسحب يمرّر الخريطة حتى لو بدأ فوق عنصر
@@ -863,32 +877,67 @@ func _world_ratio(w: int) -> float:
 	return float(dn) / maxf(1.0, float(els.size()))
 
 
-## يضبط موضع الخريطة عند أول فتح بعد أن يستقر حجم العرض، ويحدّث العنوان اللاصق
-func _settle_initial_scroll(node_y: float, follow: bool, token: int) -> void:
+## يضبط موضع الخريطة الأفقية عند أول فتح بعد أن يستقر حجم العرض، ويحدّث العنوان اللاصق
+func _settle_initial_scroll(node_x: float, follow: bool, token: int) -> void:
 	if not is_inside_tree():
 		return
 	await get_tree().process_frame
 	await get_tree().process_frame
-	if token != _map_scroll_token or _map_scroll_control == null or not is_instance_valid(_map_scroll_control):
+	if token != _map_scroll_token or _map_scroll_control == null or not is_instance_valid(_map_scroll_control) or _map_control == null or not is_instance_valid(_map_control):
 		return
-	var want := _map_scroll
-	if follow and node_y >= 0.0:
-		want = _center_scroll(node_y)
-	_map_scroll_control.scroll_vertical = want
-	_map_scroll = want
-	_update_world_marks(float(want))
-	if _fade_edge != null and is_instance_valid(_fade_edge) and _map_control != null and is_instance_valid(_map_control):
-		_fade_edge.visible = _map_control.size.y > _map_scroll_control.size.y + 4.0
+	var max_s := maxf(0.0, _map_control.size.x - _map_scroll_control.size.x)
+	var nx := _current_node_x if _current_node_x >= 0.0 else node_x
+	var want := float(_map_scroll)
+	if follow and nx >= 0.0:
+		want = float(_scroll_for_center(nx))
+	elif want < 0.0:
+		want = float(_scroll_for_center(nx)) if nx >= 0.0 else max_s
+	want = clampf(want, 0.0, max_s)
+	_map_scroll_control.scroll_horizontal = int(want)
+	_map_scroll = int(want)
+	_update_world_marks(want)
+	_update_fade_edge()
+
+
+## تظهر الحافة المتلاشية يسارًا فقط إذا بقي مسار أبعد يسارًا
+func _update_fade_edge() -> void:
+	if _fade_edge == null or not is_instance_valid(_fade_edge) or _map_control == null or not is_instance_valid(_map_control) or _map_scroll_control == null or not is_instance_valid(_map_scroll_control):
+		return
+	_fade_edge.visible = _map_scroll_control.scroll_horizontal > 4 and _map_control.size.x > _map_scroll_control.size.x + 4.0
+
+
+## الحافة المتلاشية ملتصقة بالجانب الأيسر (لا أعلى الشاشة)
+func _map_fade_edge_at_left() -> bool:
+	if _fade_edge == null or not is_instance_valid(_fade_edge):
+		return false
+	return _fade_edge.anchor_left == 0.0 and _fade_edge.anchor_right == 0.0 and _fade_edge.anchor_top == 0.0 and _fade_edge.anchor_bottom == 1.0 and _fade_edge.offset_right > 0.0 and _fade_edge.visible
+
+
+## قيمة تمرير أفقي تجعل نقطة في منتصف النافذة إن أمكن
+func _scroll_for_center(center_x: float) -> int:
+	if _map_scroll_control == null or not is_instance_valid(_map_scroll_control) or _map_control == null or not is_instance_valid(_map_control):
+		return 0
+	var view_w := _map_scroll_control.size.x
+	var max_s := maxf(0.0, _map_control.size.x - view_w)
+	return int(clampf(center_x - view_w * 0.5, 0.0, max_s))
 
 
 ## موضع تمرير يجعل خانة المستوى في منتصف الشاشة إن أمكن
-func _center_scroll(node_y: float) -> int:
-	var view_h := 400.0
-	if _map_scroll_control != null and is_instance_valid(_map_scroll_control):
-		view_h = _map_scroll_control.size.y
-	var want := node_y + NODE_SIZE * 0.5 - view_h * 0.5
-	var max_scroll := maxf(0.0, _map_control.size.y - view_h)
-	return int(clampf(want, 0.0, max_scroll))
+func _center_scroll_x(node_x: float) -> int:
+	return _scroll_for_center(node_x)
+
+
+## عرض الخريطة الكلي حسب المستويات الظاهرة (العوالم تتتابع من اليمين إلى اليسار)
+func _map_content_width() -> float:
+	var total := MAP_SIDE * 2.0
+	for wd in range(1, Content.WORLDS.size() + 1):
+		var n := 0
+		for item in _map_nodes:
+			if int(item["world"]) == wd and bool(item["visible"]):
+				n += 1
+		var seg := float(n) * NODE_STEP if n > 0 else EMPTY_WORLD_W
+		total += seg + WORLD_GAP
+	return total
 
 
 ## تمييز العالم الذي نقرأه في المصغّر + العنوان اللاصق
@@ -904,12 +953,19 @@ func _fade_resume_later() -> void:
 func _update_world_marks(v: float) -> void:
 	if _world_offsets.is_empty():
 		return
+	var view_w := 400.0
+	if _map_scroll_control != null and is_instance_valid(_map_scroll_control):
+		view_w = _map_scroll_control.size.x
+	var mid := v + view_w * 0.5
 	var current := 0
+	var best := INF
 	for i in _world_offsets.size():
 		var offv = _world_offsets[i]
 		if offv == null:
 			continue
-		if v + 60.0 >= float(offv):
+		var d := absf(mid - float(offv))
+		if d < best:
+			best = d
 			current = i
 	for i in _dot_rings.size():
 		var ring: Control = _dot_rings[i]
@@ -922,7 +978,7 @@ func _update_world_marks(v: float) -> void:
 
 ## يحفظ موضع الخريطة مع التقدّم حتى يعود إليه في التشغيل التالي
 func _remember_map_scroll() -> void:
-	_progress.set_value("ui", "map_scroll", _map_scroll)
+	_progress.set_value("ui", "map_scroll_x", _map_scroll)
 	_progress.set_value("ui", "target", _last_target)
 	_save_progress()
 
@@ -1062,13 +1118,10 @@ func _refresh_map() -> void:
 		var fill: Panel = hd["fill"]
 		fill.size = Vector2(fill.get_parent().size.x * _world_ratio(w2), fill.get_parent().size.y)
 	# الحجم ثم التوزيع
-	var visible_levels := 0
-	for item in _map_nodes:
-		if bool(item["visible"]):
-			visible_levels += 1
-	_map_control.custom_minimum_size = Vector2(0, MAP_TOP + Content.WORLDS.size() * 54.0 + visible_levels * NODE_STEP + MAP_BOTTOM)
+	_map_control.custom_minimum_size = Vector2(_map_content_width(), 0)
 	if _map_control.is_inside_tree():
 		_map_layout.call()
+	_update_fade_edge()
 
 
 func _fill_star_row(item: Dictionary, unlocked: bool, done: bool) -> void:
@@ -1108,8 +1161,8 @@ func _toast(text: String) -> void:
 	holder.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	holder.offset_left = -150
 	holder.offset_right = 150
-	holder.offset_top = -152
-	holder.offset_bottom = -112
+	holder.offset_top = -64
+	holder.offset_bottom = -18
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(holder)
 	var p := PanelContainer.new()
@@ -1174,56 +1227,60 @@ func _build_level_screen() -> void:
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 14)
-	margin.add_theme_constant_override("margin_right", 14)
-	margin.add_theme_constant_override("margin_top", 10)
-	margin.add_theme_constant_override("margin_bottom", 12)
+	margin.add_theme_constant_override("margin_left", 12)
+	margin.add_theme_constant_override("margin_right", 12)
+	margin.add_theme_constant_override("margin_top", 6)
+	margin.add_theme_constant_override("margin_bottom", 8)
 	root.add_child(margin)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 6)
+	col.add_theme_constant_override("separation", 4)
 	margin.add_child(col)
 
+	# رأس مضغوط أفقيًا: رجوع + (اسم اللعبة فوق شريط التقدّم) + إعادة اللعبة
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 8)
 	col.add_child(top)
 
 	var back := Ui.button("", Color.WHITE, Ui.INK_SOFT, 22)
-	back.custom_minimum_size = Vector2(44, 44)
+	back.custom_minimum_size = Vector2(40, 40)
 	back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	back.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 22))
-	back.add_theme_stylebox_override("hover", Ui.flat(Color("F5EFE6"), 22))
-	back.add_theme_stylebox_override("pressed", Ui.flat(Color("EFE8DE"), 22))
+	back.add_theme_stylebox_override("normal", Ui.flat(Color.WHITE, 20))
+	back.add_theme_stylebox_override("hover", Ui.flat(Color("F5EFE6"), 20))
+	back.add_theme_stylebox_override("pressed", Ui.flat(Color("EFE8DE"), 20))
 	top.add_child(back)
 	var pause_center := CenterContainer.new()
 	pause_center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	pause_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	back.add_child(pause_center)
-	pause_center.add_child(DrawnIcon.new("pause", Ui.INK_SOFT, 16.0))
+	pause_center.add_child(DrawnIcon.new("pause", Ui.INK_SOFT, 15.0))
 	back.pressed.connect(_show_pause)
 
+	var head := VBoxContainer.new()
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_theme_constant_override("separation", 2)
+	top.add_child(head)
+	_title_label = Ui.label("", 20, Ui.INK_SOFT)
+	head.add_child(_title_label)
+	Ui.speakable_live(_title_label, func() -> String: return _title_label.text)
 	_segments = HBoxContainer.new()
 	_segments.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_segments.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_segments.add_theme_constant_override("separation", 4)
 	_segments.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_child(_segments)
+	head.add_child(_segments)
 
-	_title_label = Ui.label("", 22, Ui.INK_SOFT)
-	col.add_child(_title_label)
-	Ui.speakable_live(_title_label, func() -> String: return _title_label.text)
+	# إعادة اللعبة الحالية في الرأس بجوار شريط التقدّم
+	var replay_btn := _icon_button("أعيدي اللعبة", "replay", Color.WHITE, Ui.INK_SOFT, 13)
+	replay_btn.custom_minimum_size = Vector2(128, 36)
+	replay_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top.add_child(replay_btn)
+	replay_btn.pressed.connect(_build_game)
 
 	_game_area = Control.new()
 	_game_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_game_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_child(_game_area)
-
-	# إعادة اللعبة الحالية أسفل شاشة الألعاب نفسها
-	var replay_row := CenterContainer.new()
-	col.add_child(replay_row)
-	var replay_btn := _icon_button("أعيدي اللعبة", "replay", Color.WHITE, Ui.INK_SOFT, 14)
-	replay_btn.custom_minimum_size = Vector2(170, 34)
-	replay_row.add_child(replay_btn)
-	replay_btn.pressed.connect(_build_game)
 
 	# طبقة المؤثرات فوق كل شيء (قصاصات الاحتفال) ولا تعترض اللمس
 	_fx = Control.new()
@@ -1418,7 +1475,7 @@ func _show_celebration(big: bool = false) -> void:
 	overlay.layout_direction = Control.LAYOUT_DIRECTION_RTL
 	overlay.add_child(_background())
 
-	# قابلة للتمرير حتى لا تُقص على الشاشات القصيرة
+	# قابلة للتمرير احتياطًا للشاشات القصيرة جدًا
 	var scroller := ScrollContainer.new()
 	scroller.set_anchors_preset(Control.PRESET_FULL_RECT)
 	scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1430,22 +1487,33 @@ func _show_celebration(big: bool = false) -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	scroller.add_child(center)
 
+	# تخطيط أفقي: العنصر يمينًا والنص والأزرار يسارًا
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 18)
+	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	center.add_child(row)
+
+	var ev := Ui.element_view(_element, 104 if not big else 88)
+	ev.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	Ui.speakable(ev, _element["label"])
+	row.add_child(ev)
+
 	var col := VBoxContainer.new()
 	col.alignment = BoxContainer.ALIGNMENT_CENTER
-	col.add_theme_constant_override("separation", 16)
-	center.add_child(col)
+	col.add_theme_constant_override("separation", 6)
+	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(col)
 
-	var ev := Ui.element_view(_element, 120 if not big else 96)
-	Ui.speakable(ev, _element["label"])
-	col.add_child(ev)
 	var cheer := "أحسنتِ!"
 	if Ui.child_name != "":
 		cheer = "أحسنتِ يا %s!" % Ui.child_name
 	var cheer_big := "أكملتِ عالم %s!" % world["title"]
-	col.add_child(Ui.label(cheer if not big else cheer_big, 42 if not big else 34, Content.world_ink(world)))
+	col.add_child(Ui.label(cheer if not big else cheer_big, 38 if not big else 30, Content.world_ink(world)))
 	# ينطق نص الاحتفال نفسه لا مدحًا عامًا
 	Ui.say(cheer if not big else cheer_big)
-	col.add_child(DrawnIcon.new("star", Ui.SUN, 64.0 if not big else 76.0))
+	col.add_child(DrawnIcon.new("star", Ui.SUN, 48.0 if not big else 54.0))
 	if big:
 		var strip := HBoxContainer.new()
 		strip.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1459,7 +1527,7 @@ func _show_celebration(big: bool = false) -> void:
 			strip.add_child(Ui.label("+%d" % (els_all.size() - shown), 14, Ui.INK_SOFT))
 		col.add_child(strip)
 
-	# أزرار الاحتفال: متابعة، ثم أعيدي هذا المستوى، ثم الخريطة
+	# أزرار الاحتفال في صف واحد: متابعة، ثم أعيدي هذا المستوى، ثم الخريطة
 	var leaving := [false]
 	# التسمية تقول ما بعد الزر
 	var next_label := "الخريطة"
@@ -1470,9 +1538,14 @@ func _show_celebration(big: bool = false) -> void:
 		pnl = 0
 	if pnw <= Content.WORLDS.size() and _stars_for(pnw, pnl + 1) == 0:
 		next_label = str(Content.elements_for(pnw)[pnl]["label"])
-	var more := _icon_button("التالي: %s" % next_label, "play", world_color, Content.world_on(world), 22)
-	more.custom_minimum_size = Vector2(190, 52)
-	col.add_child(more)
+	var buttons_row := HBoxContainer.new()
+	buttons_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons_row.add_theme_constant_override("separation", 8)
+	buttons_row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	col.add_child(buttons_row)
+	var more := _icon_button("التالي: %s" % next_label, "play", world_color, Content.world_on(world), 18)
+	more.custom_minimum_size = Vector2(176, 42)
+	buttons_row.add_child(more)
 	more.pressed.connect(func() -> void:
 		if leaving[0]:
 			return
@@ -1489,9 +1562,9 @@ func _show_celebration(big: bool = false) -> void:
 		else:
 			_show_map()
 	)
-	var replay := _icon_button("أعيدي هذا المستوى", "replay", Color.WHITE, world_color, 18)
-	replay.custom_minimum_size = Vector2(190, 44)
-	col.add_child(replay)
+	var replay := _icon_button("أعيدي هذا المستوى", "replay", Color.WHITE, world_color, 14)
+	replay.custom_minimum_size = Vector2(162, 36)
+	buttons_row.add_child(replay)
 	replay.pressed.connect(func() -> void:
 		if leaving[0]:
 			return
@@ -1500,9 +1573,9 @@ func _show_celebration(big: bool = false) -> void:
 		_celebration = null
 		_replay_level()
 	)
-	var home := _icon_button("الخريطة", "home", Color.WHITE, Ui.INK_SOFT, 18)
-	home.custom_minimum_size = Vector2(190, 44)
-	col.add_child(home)
+	var home := _icon_button("الخريطة", "home", Color.WHITE, Ui.INK_SOFT, 14)
+	home.custom_minimum_size = Vector2(104, 36)
+	buttons_row.add_child(home)
 	home.pressed.connect(func() -> void:
 		if leaving[0]:
 			return
@@ -1522,10 +1595,10 @@ func _show_celebration(big: bool = false) -> void:
 		elif ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed:
 			_confetti(fx, (ev as InputEventMouseButton).position)
 	)
-	get_tree().create_timer(0.3).timeout.connect(func() -> void: _confetti(fx, Vector2(180.0, 230.0)))
+	get_tree().create_timer(0.3).timeout.connect(func() -> void: _confetti(fx, Vector2(320.0, 298.0)))
 	if big:
-		get_tree().create_timer(0.7).timeout.connect(func() -> void: _confetti(fx, Vector2(90.0, 260.0)))
-		get_tree().create_timer(1.1).timeout.connect(func() -> void: _confetti(fx, Vector2(270.0, 260.0)))
+		get_tree().create_timer(0.7).timeout.connect(func() -> void: _confetti(fx, Vector2(140.0, 306.0)))
+		get_tree().create_timer(1.1).timeout.connect(func() -> void: _confetti(fx, Vector2(500.0, 306.0)))
 	add_child(overlay)
 	_celebration = overlay
 	Ui.spring_buttons(overlay)
@@ -1569,27 +1642,35 @@ func _show_pause() -> void:
 	card.add_theme_stylebox_override("panel", Ui.flat(Color.WHITE, 28))
 	center.add_child(card)
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 26)
-	margin.add_theme_constant_override("margin_right", 26)
-	margin.add_theme_constant_override("margin_top", 22)
-	margin.add_theme_constant_override("margin_bottom", 22)
+	margin.add_theme_constant_override("margin_left", 20)
+	margin.add_theme_constant_override("margin_right", 20)
+	margin.add_theme_constant_override("margin_top", 14)
+	margin.add_theme_constant_override("margin_bottom", 14)
 	card.add_child(margin)
+	# بطاقة أفقية: العنصر يمينًا والأزرار بجانبه حتى لا تفيض على 360
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	margin.add_child(row)
+	var elv := Ui.element_view(_element, 80)
+	elv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(elv)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 14)
-	margin.add_child(col)
-	col.add_child(Ui.element_view(_element, 84))
-	col.add_child(Ui.label("استراحة صغيرة", 24))
-	var resume := _icon_button("متابعة", "play", Ui.MINT, Color.WHITE, 22)
-	resume.custom_minimum_size = Vector2(190, 50)
+	col.add_theme_constant_override("separation", 8)
+	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(col)
+	col.add_child(Ui.label("استراحة صغيرة", 22))
+	var resume := _icon_button("متابعة", "play", Ui.MINT, Color.WHITE, 20)
+	resume.custom_minimum_size = Vector2(196, 42)
 	col.add_child(resume)
 	resume.pressed.connect(_close_pause)
 	# يعيد المستوى كاملًا من أول لعبة
-	var replay := _icon_button("أعيدي المستوى", "replay", Color.WHITE, Ui.SKY, 16)
-	replay.custom_minimum_size = Vector2(190, 38)
+	var replay := _icon_button("أعيدي المستوى", "replay", Color.WHITE, Ui.SKY, 15)
+	replay.custom_minimum_size = Vector2(196, 34)
 	col.add_child(replay)
 	replay.pressed.connect(_replay_level)
-	var exit := _icon_button("خروج", "arrow", Color("EFE8DE"), Ui.INK_SOFT, 20)
-	exit.custom_minimum_size = Vector2(190, 46)
+	var exit := _icon_button("خروج", "arrow", Color("EFE8DE"), Ui.INK_SOFT, 18)
+	exit.custom_minimum_size = Vector2(196, 38)
 	col.add_child(exit)
 	exit.pressed.connect(func() -> void:
 		_close_pause()
@@ -1683,11 +1764,23 @@ func _show_settings(keep_scroll: bool = false) -> void:
 				scroll.scroll_vertical = target
 				_restoring_scroll = false
 		)
+	var wrap := CenterContainer.new()
+	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrap.mouse_filter = Control.MOUSE_FILTER_PASS
+	scroll.add_child(wrap)
 	var inner := VBoxContainer.new()
-	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inner.add_theme_constant_override("separation", 10)
 	inner.mouse_filter = Control.MOUSE_FILTER_PASS
-	scroll.add_child(inner)
+	wrap.add_child(inner)
+	# عرض أقصى مريح للقراءة على الشاشة العريضة مع توسّط المحتوى
+	var fit_width := func() -> void:
+		if not is_instance_valid(scroll) or not is_instance_valid(wrap) or not is_instance_valid(inner):
+			return
+		var vw := maxf(280.0, scroll.size.x)
+		wrap.custom_minimum_size.x = vw
+		inner.custom_minimum_size.x = minf(600.0, maxf(0.0, vw - 6.0))
+	scroll.resized.connect(fit_width)
+	fit_width.call_deferred()
 
 	_section(inner, "الصوت", func(c: VBoxContainer) -> void:
 			c.add_child(_slider_row("صوت النطق", float(Ui.speech_volume), func(v: float) -> void:
@@ -2122,7 +2215,7 @@ func _reset_all_levels() -> void:
 		for l in range(1, Content.elements_for(w).size() + 1):
 			_progress.set_value("stars", "w%d_l%d" % [w, l], 0)
 	_progress.erase_section("resume")
-	_map_scroll = 0
+	_map_scroll = -1
 	_last_target = ""
 	_unlock_count = -1
 	_progress.set_value("debug", "unlock_count", -1)
@@ -2699,14 +2792,21 @@ func _pin_pad(title: String, check: Callable, allow_forgot: bool = false) -> voi
 	card.add_theme_stylebox_override("panel", Ui.flat(Color.WHITE, 28))
 	center.add_child(card)
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 22)
-	margin.add_theme_constant_override("margin_right", 22)
-	margin.add_theme_constant_override("margin_top", 18)
-	margin.add_theme_constant_override("margin_bottom", 18)
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_right", 18)
+	margin.add_theme_constant_override("margin_top", 14)
+	margin.add_theme_constant_override("margin_bottom", 14)
 	card.add_child(margin)
+	# بطاقة أفقية: العنوان والخانات يمينًا واللوحة يسارًا حتى تناسب 360
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	margin.add_child(row)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 12)
-	margin.add_child(col)
+	col.add_theme_constant_override("separation", 8)
+	col.custom_minimum_size = Vector2(200, 0)
+	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(col)
 	col.add_child(Ui.label(title, 20))
 	var dots_row := HBoxContainer.new()
 	dots_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -2779,27 +2879,28 @@ func _pin_pad(title: String, check: Callable, allow_forgot: bool = false) -> voi
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 8)
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	col.add_child(grid)
+	grid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(grid)
 	for k in range(1, 10):
 		var key := Ui.button(str(k), Color("F6F0E8"), Ui.INK, 20)
-		key.custom_minimum_size = Vector2(62, 46)
+		key.custom_minimum_size = Vector2(62, 42)
 		grid.add_child(key)
 		keys.append(key)
 		var digit := str(k)
 		key.pressed.connect(func() -> void: press.call(digit))
 	var clear := Ui.button("مسح", Color("F6F0E8"), Ui.INK_SOFT, 14)
-	clear.custom_minimum_size = Vector2(62, 46)
+	clear.custom_minimum_size = Vector2(62, 42)
 	grid.add_child(clear)
 	clear.pressed.connect(func() -> void:
 		code[0] = ""
 		refresh.call()
 	)
 	var zero := Ui.button("0", Color("F6F0E8"), Ui.INK, 20)
-	zero.custom_minimum_size = Vector2(62, 46)
+	zero.custom_minimum_size = Vector2(62, 42)
 	grid.add_child(zero)
 	zero.pressed.connect(func() -> void: press.call("0"))
 	var del := Ui.button("حذف", Color("F6F0E8"), Ui.INK_SOFT, 14)
-	del.custom_minimum_size = Vector2(62, 46)
+	del.custom_minimum_size = Vector2(62, 42)
 	grid.add_child(del)
 	var del_fn := func() -> void:
 		var s := str(code[0])
@@ -2809,13 +2910,13 @@ func _pin_pad(title: String, check: Callable, allow_forgot: bool = false) -> voi
 	del.pressed.connect(del_fn)
 	overlay.set_meta("del", del_fn)
 	var cancel := Ui.button("إلغاء", Color("EFE8DE"), Ui.INK_SOFT, 15)
-	cancel.custom_minimum_size = Vector2(190, 38)
+	cancel.custom_minimum_size = Vector2(196, 36)
 	cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	col.add_child(cancel)
 	cancel.pressed.connect(_finish_pin)
 	if allow_forgot:
 		var forgot := Ui.button("نسيت الرمز؟", Color.WHITE, Ui.INK_SOFT, 13)
-		forgot.custom_minimum_size = Vector2(190, 30)
+		forgot.custom_minimum_size = Vector2(196, 28)
 		forgot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		col.add_child(forgot)
 		var forgot_hold := Timer.new()

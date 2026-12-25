@@ -43,8 +43,10 @@ func _run() -> void:
 
 	check(app._map_root != null, "map built")
 	check(app._map_nodes.size() == app._total_levels(), "all levels on the map")
-	check(app._map_scroll_control != null and app._map_scroll_control.scroll_vertical == 0, "map starts at the top")
-	check(app._sticky_label != null and app._sticky_label.text != "", "sticky world title filled on first open")
+	check(app._map_scroll_control != null and app._map_scroll_control.scroll_vertical == 0 and app._map_scroll_control.scroll_horizontal > 0, "horizontal map starts at the right end")
+	check(app._map_scroll_control != null and app._map_scroll_control.size.x > 0.0 and app._map_control != null and app._map_control.size.x > app._map_scroll_control.size.x, "map extends horizontally beyond the screen")
+	check(app._map_fade_edge_at_left(), "fade edge sits at the left side when more map remains")
+	check(app._sticky_label != null and app._sticky_label.text != "" and app._sticky_label.text == str(Content.WORLDS[0]["title"]), "sticky world title shows the first world on start")
 	check(app._map_fold != null and app._map_fold.text == "إظهار المنجز", "fold button has no empty count")
 
 	# بدء المستوى الأول
@@ -133,12 +135,16 @@ func _run() -> void:
 	fg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	await process_frame
 	await process_frame
-	var fbox: Control = fg.get_child(2)
-	check(fbox.clip_contents, "balloon box clips at its edges")
+	var fbox: Control = null
+	for ch in fg.get_children():
+		if ch is Control and (ch as Control).clip_contents:
+			fbox = ch
+	check(fbox != null and fbox.clip_contents, "balloon box clips at its edges")
 	var seeded := 0
-	for c in fbox.get_children():
-		if c is Games.Floater:
-			seeded += 1
+	if fbox != null:
+		for c in fbox.get_children():
+			if c is Games.Floater:
+				seeded += 1
 	check(seeded >= 2, "two balloons spawn immediately on open")
 	fg.queue_free()
 	await process_frame

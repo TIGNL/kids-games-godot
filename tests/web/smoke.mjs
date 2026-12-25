@@ -16,7 +16,7 @@ function push(line) {
 }
 
 const browser = await chromium.launch();
-const context = await browser.newContext({ viewport: { width: 360, height: 640 } });
+const context = await browser.newContext({ viewport: { width: 640, height: 360 } });
 // تسجيل الخطوات عند الفشل بلا لقطات صور (اللقطة الوحيدة هي 99_failure.png)
 await context.tracing.start({ screenshots: false, snapshots: true });
 const page = await context.newPage();
@@ -38,6 +38,17 @@ try {
   await page.goto(url, { waitUntil: "load", timeout: 60000 });
   await page.waitForSelector("canvas", { timeout: 60000 });
   push("canvas found");
+  try {
+    const res = await page.request.get(new URL("version.json", url).href);
+    if (res.ok()) {
+      const v = await res.json();
+      push(`web version: ${v.name} (code ${v.code})`);
+    }
+  } catch {
+    push("web version: unavailable");
+  }
+  const box = await page.locator("canvas").first().boundingBox();
+  if (box) push(`canvas box: ${Math.round(box.width)}x${Math.round(box.height)}`);
 
   // إقلاع المحرك: أول سطر Godot في console أو انقضاء المهلة
   const deadline = Date.now() + 60000;

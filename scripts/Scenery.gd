@@ -1,8 +1,8 @@
 class_name Scenery
 extends Control
 
-## ديكور حيّ لخريطة المستويات: شمس تدور أشعتها، غيوم تعبر، شجرة تتمايل،
-## وزهور على جانبي الطريق. كل عنصر قابل للمس فينبض ويتكلم.
+## ديكور حيّ لخريطة المستويات الأفقية: شمس عند البداية، غيوم تعبر السماء،
+## شجرة عند النهاية، وزهور على حافتي الطريق. كل عنصر قابل للمس فينبض ويتكلم.
 
 const PULSE := 0.7
 
@@ -11,20 +11,6 @@ var _sun := 0.0
 var _clouds: Array = []
 var _tree := 0.0
 var _flowers: Array = []
-## نطاقات محجوزة (بداية، نهاية) لعناوين العوالم: لا تُرسم الزخارف تحتها
-var reserved: Array = []
-
-
-## يدفع الإحداثي الرأسي خارج نطاقات العناوين
-func _clear_y(y: float) -> float:
-	var out := y
-	for pass_i in 3:
-		for band in reserved:
-			var a := float(band.x) - 30.0
-			var b := float(band.y) + 30.0
-			if out > a and out < b:
-				out = b
-	return out
 
 
 func _ready() -> void:
@@ -54,29 +40,40 @@ func _ensure() -> void:
 
 # ============ المواقع (مشتركة بين الرسم واللمس) ============
 
+## الشمس في أعلى يمين الخريطة (بداية الرحلة)
 func _sun_pos() -> Vector2:
-	return Vector2(size.x - 40.0, _clear_y(46.0))
+	var y := clampf(size.y * 0.27, 60.0, 92.0)
+	return Vector2(maxf(64.0, size.x - 46.0), y)
 
 
+## الغيوم موزّعة على عرض الخريطة في شريط السماء العلوي
 func _cloud_pos(i: int) -> Vector2:
 	var drift := sin(t * 0.5 + i * 2.1) * 14.0
-	var xs := [62.0, size.x - 78.0, 84.0]
-	var ys := [186.0, 352.0, 566.0]
-	return Vector2(float(xs[i % 3]) + drift, _clear_y(float(ys[i % 3])))
+	var fracs := [0.16, 0.48, 0.78]
+	var ys := [0.24, 0.40, 0.22]
+	var x := size.x * float(fracs[i % 3]) + drift
+	var y := clampf(size.y * float(ys[i % 3]), 60.0, 112.0)
+	return Vector2(clampf(x, 26.0, maxf(26.0, size.x - 26.0)), y)
 
 
+## الشجرة عند نهاية الرحلة (أقصى اليسار) على الحافة السفلية
 func _tree_pos() -> Vector2:
-	return Vector2(34.0, _clear_y(430.0))
+	return Vector2(26.0, size.y - 2.0)
 
 
+## زهرة كل ~190 نقطة على امتداد الخريطة
 func _flower_count() -> int:
-	return maxi(2, int(size.y / 190.0))
+	return maxi(2, int(size.x / 190.0))
 
 
+## الزهور تتناوب بين الحافة السفلية والحافة العلوية (أسفل شريط العناوين)
 func _flower_pos(i: int) -> Vector2:
-	var y := 130.0 + i * 190.0
-	var x := 16.0 if i % 2 == 0 else size.x - 16.0
-	return Vector2(x, _clear_y(y))
+	var n := _flower_count()
+	var x := 70.0 + i * 190.0
+	if n > 1:
+		x = minf(x, maxf(70.0, size.x - 30.0))
+	var y := size.y - 18.0 if i % 2 == 0 else 56.0
+	return Vector2(x, y)
 
 
 # ============ اللمس ============
