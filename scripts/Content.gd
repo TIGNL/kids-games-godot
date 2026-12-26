@@ -98,6 +98,60 @@ static func world_on(world: Dictionary) -> Color:
 	return Color("3E3A34") if world_color(world).get_luminance() > 0.6 else Color.WHITE
 
 
+## نقاط رسم كل شكل من Content.SHAPES كمضلّع مغلق حول المركز بنصف قطر r
+static func shape_points(kind: String, r: float) -> PackedVector2Array:
+	var pts: Array = []
+	match kind:
+		"circle":
+			for i in 24:
+				var a := i * TAU / 24.0
+				pts.append(Vector2(cos(a), sin(a)) * r)
+		"square":
+			pts = [Vector2(-r, -r), Vector2(r, -r), Vector2(r, r), Vector2(-r, r)]
+		"rectangle":
+			pts = [Vector2(-r * 1.3, -r * 0.7), Vector2(r * 1.3, -r * 0.7), Vector2(r * 1.3, r * 0.7), Vector2(-r * 1.3, r * 0.7)]
+		"triangle":
+			for i in 3:
+				var t1 := -PI * 0.5 + i * TAU / 3.0
+				pts.append(Vector2(cos(t1), sin(t1)) * r)
+		"star":
+			for i in 10:
+				var rr: float = r if i % 2 == 0 else r * 0.45
+				var t2 := -PI * 0.5 + i * PI / 5.0
+				pts.append(Vector2(cos(t2), sin(t2)) * rr)
+		"heart":
+			for i in 22:
+				var t3 := i * TAU / 22.0
+				var x := 16.0 * pow(sin(t3), 3.0)
+				var y := -(13.0 * cos(t3) - 5.0 * cos(2.0 * t3) - 2.0 * cos(3.0 * t3) - cos(4.0 * t3))
+				pts.append(Vector2(x, y) * (r / 16.0))
+		"diamond":
+			pts = [Vector2(0, -r), Vector2(r, 0), Vector2(0, r), Vector2(-r, 0)]
+		"oval":
+			for i in 18:
+				var t7 := i * TAU / 18.0
+				pts.append(Vector2(cos(t7), sin(t7) * 0.66) * r)
+		"crescent":
+			for i in 14:
+				var t5 := deg_to_rad(50.0) + (i / 13.0) * deg_to_rad(260.0)
+				pts.append(Vector2(cos(t5), sin(t5)) * r)
+			for i in 14:
+				var t6 := deg_to_rad(310.0) + (i / 13.0) * deg_to_rad(100.0)
+				pts.append(Vector2(-r * 0.35, 0.0) + Vector2(cos(t6), sin(t6)) * (r * 0.9))
+		"hexagon":
+			for i in 6:
+				var t4 := -PI * 0.5 + i * TAU / 6.0
+				pts.append(Vector2(cos(t4), sin(t4)) * r)
+		_:
+			for i in 16:
+				var t8 := i * TAU / 16.0
+				pts.append(Vector2(cos(t8), sin(t8)) * r)
+	var out := PackedVector2Array()
+	for q in pts:
+		out.append(q)
+	return out
+
+
 static var _elements_cache := {}
 
 

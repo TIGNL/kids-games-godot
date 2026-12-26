@@ -173,6 +173,48 @@ static func circle(color: Color, diameter: float, content: String = "") -> Contr
 	return holder
 
 
+## شكل مرسوم بلونه الحقيقي (دائرة/مربع/مثلث/نجمة/قلب/هلال…) يملأ المربّع المعيّن
+class ShapeView extends Control:
+	var kind := "circle"
+	var col := Color.WHITE
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED:
+			queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		if w <= 1.0 or h <= 1.0:
+			return
+		var pts := Content.shape_points(kind, 100.0)
+		if pts.size() < 3:
+			return
+		var minv: Vector2 = pts[0]
+		var maxv: Vector2 = pts[0]
+		for p in pts:
+			minv = Vector2(minf(minv.x, p.x), minf(minv.y, p.y))
+			maxv = Vector2(maxf(maxv.x, p.x), maxf(maxv.y, p.y))
+		var bw := maxv.x - minv.x
+		var bh := maxv.y - minv.y
+		if bw <= 0.0 or bh <= 0.0:
+			return
+		# يملأ المربع بمساحة آمنة من الحواف ويتوسّطه
+		var s := minf(w * 0.94 / bw, h * 0.94 / bh)
+		var cx := (minv.x + maxv.x) * 0.5
+		var cy := (minv.y + maxv.y) * 0.5
+		var out := PackedVector2Array()
+		for q in pts:
+			out.append(Vector2((q.x - cx) * s + w * 0.5, (q.y - cy) * s + h * 0.5))
+		# تثليث يدوي: الأشكال المقعرة (نجمة/قلب/هلال) لا تُرسم صحيحًا بمضلّع واحد
+		var tri := Geometry2D.triangulate_polygon(out)
+		if tri.is_empty():
+			draw_colored_polygon(out, col)
+			return
+		for i in range(0, tri.size() - 2, 3):
+			draw_colored_polygon(PackedVector2Array([out[tri[i]], out[tri[i + 1]], out[tri[i + 2]]]), col)
+
+
 ## عنصر التعلّم للعرض (كما في ElementFace الأصلي). كل شيء IGNORE للمس.
 static func element_view(element: Dictionary, size: float) -> Control:
 	if element.has("glyph"):
@@ -191,7 +233,17 @@ static func element_view(element: Dictionary, size: float) -> Control:
 		box.add_child(l)
 		return box
 	if element.has("kind"):
-		return circle(Color.html(str(element["color"])), size)
+		var sv := ShapeView.new()
+		sv.kind = str(element["kind"])
+		sv.col = Color.html(str(element["color"]))
+		# الألوان شديدة الفتح (أبيض وأشباهه) تحتاج تغميقًا بسيطًا لتُرى على الخلفية الفاتحة
+		if sv.col.get_luminance() > 0.9:
+			sv.col = sv.col.darkened(0.25)
+		sv.custom_minimum_size = Vector2(size, size)
+		sv.size = Vector2(size, size)
+		sv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sv.set_meta("shape_kind", sv.kind)
+		return sv
 	return circle(Color.html(str(element["color"])), size)
 
 

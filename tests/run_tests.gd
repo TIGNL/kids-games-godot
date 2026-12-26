@@ -38,6 +38,15 @@ func _first_label(node: Node) -> String:
 	return ""
 
 
+## يجمع كل النصوص المكتوبة داخل شاشة لعبة (لفحص غياب العناوين التوضيحية)
+func _all_label_texts(node: Node, out: Array) -> Array:
+	if node is Label:
+		out.append((node as Label).text)
+	for c in node.get_children():
+		_all_label_texts(c, out)
+	return out
+
+
 func _initialize() -> void:
 	print("TESTS START")
 	_watchdog()
@@ -69,8 +78,21 @@ func _run() -> void:
 	check(app._map_scroll_control != null and app._map_scroll_control.scroll_vertical == 0 and app._map_scroll_control.scroll_horizontal > 0, "horizontal map starts at the right end")
 	check(app._map_scroll_control != null and app._map_scroll_control.size.x > 0.0 and app._map_control != null and app._map_control.size.x > app._map_scroll_control.size.x, "map extends horizontally beyond the screen")
 	check(app._map_fade_edge_at_left(), "fade edge sits at the left side when more map remains")
-	check(app._sticky_label != null and app._sticky_label.text != "" and app._sticky_label.text == str(Content.WORLDS[0]["title"]), "sticky world title shows the first world on start")
+	check(app._world_btn != null and app._world_btn.text == "", "world box is a button whose label lives inside")
+	check(app._world_btn_label != null and app._world_btn_label.text == str(Content.WORLDS[0]["title"]), "world title box shows the first world on start")
+	check(app._world_btn != null and is_equal_approx(app._world_btn.size.x, 40.0) and is_equal_approx(app._world_btn.size.y, 40.0), "world title box is a 40x40 square")
+	check(app._sky != null and is_equal_approx(app._sky.size.x, 40.0) and is_equal_approx(app._sky.size.y, 40.0), "sun/moon takes a square area at the left end")
 	check(app._map_fold != null and app._map_fold.text == "إظهار المنجز", "fold button has no empty count")
+
+	# تغيّر عنوان العالم حين تختفي آخر عقدة من العالم السابق من الشاشة
+	app._map_world = 1
+	app._update_world_marks(0.0)
+	check(app._map_world != 1, "world title switches when its own levels leave the view")
+	check(app._world_btn_label != null and app._world_btn_label.text == str(Content.world_of(app._map_world)["title"]), "world box label follows the current world")
+	check(app._wcount != null and app._wcount.text.contains("/"), "world progress counter shows a count")
+	# عودة إلى عالم التمرير الفعلي للاختبارات التالية
+	app._update_world_marks(float(app._map_scroll))
+	check(app._map_world == 1, "world title returns to the world in view")
 
 	# بدء المستوى الأول
 	app._start_level(1, 0)
@@ -78,6 +100,16 @@ func _run() -> void:
 	check(app._in_level, "level started")
 	check(int(app._element.get("id", 0)) == 1, "first element loaded")
 	check(app._sequence.size() >= 1, "game sequence not empty")
+	await process_frame
+	var game_titles: Dictionary = (app.get_script() as GDScript).get_script_constant_map().get("GAME_TITLES", {})
+	check(app._title_label != null and str(game_titles.get(str(app._sequence[0]), "")) == app._title_label.text, "level top bar shows only the game title")
+	check(app._level_back != null and is_equal_approx(app._level_back.size.x, 40.0) and is_equal_approx(app._level_back.size.y, 40.0), "pause button is a 40x40 square")
+	check(app._level_replay != null and app._level_replay.text == "" and is_equal_approx(app._level_replay.size.x, 40.0) and is_equal_approx(app._level_replay.size.y, 40.0), "replay button is an icon square without text")
+	var wc_l1 := Content.world_color(Content.world_of(1))
+	var back_sb := app._level_back.get_theme_stylebox("normal") as StyleBoxFlat
+	var replay_sb := app._level_replay.get_theme_stylebox("normal") as StyleBoxFlat
+	check(back_sb != null and back_sb.bg_color == wc_l1, "pause button uses the world color")
+	check(replay_sb != null and replay_sb.bg_color == wc_l1, "replay button uses the world color")
 
 	# التقدّم داخل المستوى
 	var before: int = app._game_index
@@ -202,6 +234,56 @@ func _run() -> void:
 		wrong_btn.emit_signal("pressed")
 		check(count_mistakes[0] == 0, "wrong option locked after the correct answer")
 	count_root.queue_free()
+	await process_frame
+
+	# v35: عالم الأشكال — لكل شكل رسمه الحقيقي لا دائرة واحدة متكرّرة
+	var seen_pts: Array = []
+	for el_s in Content.SHAPES:
+		var ev: Control = Ui.element_view(el_s, 40)
+		check(ev.has_meta("shape_kind") and str(ev.get_meta("shape_kind")) == str(el_s["kind"]), "shape view for %s" % str(el_s["label"]))
+		var spts := Content.shape_points(str(el_s["kind"]), 10.0)
+		check(spts.size() >= 3, "shape %s has points" % str(el_s["kind"]))
+		check(not Geometry2D.triangulate_polygon(spts).is_empty(), "shape %s triangulates for drawing" % str(el_s["kind"]))
+		var dup := false
+		for q in seen_pts:
+			if q == spts:
+				dup = true
+		check(not dup, "shape %s geometry is unique" % str(el_s["kind"]))
+		seen_pts.append(spts)
+		if str(el_s["kind"]) != "circle":
+			var circle_pts := Content.shape_points("circle", 10.0)
+			check(not (circle_pts == spts), "shape %s differs from the circle" % str(el_s["kind"]))
+
+	# v35: لا عناوين توضيحية تحت شريط اللعبة في أي لعبة
+	var el1: Dictionary = Content.elements_for(1)[0]
+	var banned: Array = [
+		"أين %s؟" % el1["label"],
+		"اسحبي %s إلى الصندوق" % el1["label"],
+		"انظري أين %s؟" % el1["label"],
+		"احفظي البطاقات",
+		"كم عددهم؟",
+		"انقري بالونات %s" % el1["label"],
+		"انقري فقاعات %s" % el1["label"],
+	]
+	var builds: Array = [
+		Games.choose(1, el1, func() -> void: pass, func() -> void: pass),
+		Games.drag(1, el1, func() -> void: pass, func() -> void: pass),
+		Games.complete(1, el1, func() -> void: pass, func() -> void: pass),
+		Games._floating_game(1, el1, func() -> void: pass, func() -> void: pass, "balloon"),
+		Games._floating_game(1, el1, func() -> void: pass, func() -> void: pass, "bubble"),
+		Games.memory(1, el1, func() -> void: pass, func() -> void: pass),
+		Games.count(1, el1, func() -> void: pass, func() -> void: pass),
+	]
+	for gi in builds.size():
+		var g: Control = builds[gi]
+		root.add_child(g)
+		var texts: Array = _all_label_texts(g, [])
+		var bad := false
+		for t in texts:
+			if str(t) in banned:
+				bad = true
+		check(not bad, "game %d has no prompt label under the top bar" % gi)
+		g.queue_free()
 	await process_frame
 
 	print("FAILS: ", fails)

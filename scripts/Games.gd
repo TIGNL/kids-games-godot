@@ -116,9 +116,11 @@ class ConfettiView extends Control:
 				"r": rng.randf_range(5.0, 10.0),
 				"delay": rng.randf_range(0.0, 0.30),
 			}
-			# حساب الرسم الثابت مرة واحدة عند الانطلاق
+			# حساب الرسم الثابت مرة واحدة عند الانطلاق (مع تثليث للأشكال المقعرة)
 			if kind == "shape":
-				piece["pts"] = _shape_points(shape, float(piece["r"]) * 1.2)
+				var spts := Content.shape_points(shape, float(piece["r"]) * 1.2)
+				piece["pts"] = spts
+				piece["tri"] = Geometry2D.triangulate_polygon(spts)
 			elif kind == "glyph":
 				var gf := Ui.font()
 				var gsz := gf.get_string_size(str(piece["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(piece["fs"]))
@@ -179,61 +181,17 @@ class ConfettiView extends Control:
 					draw_circle(Vector2.ZERO, float(p["r"]), col)
 				"shape":
 					draw_set_transform(pos, rot, Vector2.ONE)
-					draw_colored_polygon(p["pts"], col)
+					var spts: PackedVector2Array = p["pts"]
+					var stri: PackedInt32Array = p["tri"]
+					if stri.is_empty():
+						draw_colored_polygon(spts, col)
+					else:
+						for i in range(0, stri.size() - 2, 3):
+							draw_colored_polygon(PackedVector2Array([spts[stri[i]], spts[stri[i + 1]], spts[stri[i + 2]]]), col)
 				"glyph":
 					draw_set_transform(pos, rot, Vector2.ONE)
 					draw_string(Ui.font(), Vector2(-float(p["gx"]) * 0.5, float(p["gy"]) * 0.36), str(p["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(p["fs"]), col)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-
-	## أشكال القطع الصغيرة (نفس أسماء Content.SHAPES)
-	static func _shape_points(kind: String, r: float) -> PackedVector2Array:
-		var pts: Array = []
-		match kind:
-			"square":
-				pts = [Vector2(-r, -r), Vector2(r, -r), Vector2(r, r), Vector2(-r, r)]
-			"rectangle":
-				pts = [Vector2(-r * 1.3, -r * 0.7), Vector2(r * 1.3, -r * 0.7), Vector2(r * 1.3, r * 0.7), Vector2(-r * 1.3, r * 0.7)]
-			"triangle":
-				for i in 3:
-					var t1 := -PI * 0.5 + i * TAU / 3.0
-					pts.append(Vector2(cos(t1), sin(t1)) * r)
-			"star":
-				for i in 10:
-					var rr: float = r if i % 2 == 0 else r * 0.45
-					var t2 := -PI * 0.5 + i * PI / 5.0
-					pts.append(Vector2(cos(t2), sin(t2)) * rr)
-			"heart":
-				for i in 22:
-					var t3 := i * TAU / 22.0
-					var x := 16.0 * pow(sin(t3), 3.0)
-					var y := -(13.0 * cos(t3) - 5.0 * cos(2.0 * t3) - 2.0 * cos(3.0 * t3) - cos(4.0 * t3))
-					pts.append(Vector2(x, y) * (r / 16.0))
-			"diamond":
-				pts = [Vector2(0, -r), Vector2(r, 0), Vector2(0, r), Vector2(-r, 0)]
-			"hexagon":
-				for i in 6:
-					var t4 := -PI * 0.5 + i * TAU / 6.0
-					pts.append(Vector2(cos(t4), sin(t4)) * r)
-			"crescent":
-				for i in 14:
-					var t5 := deg_to_rad(50.0) + (i / 13.0) * deg_to_rad(260.0)
-					pts.append(Vector2(cos(t5), sin(t5)) * r)
-				for i in 14:
-					var t6 := deg_to_rad(310.0) + (i / 13.0) * deg_to_rad(100.0)
-					pts.append(Vector2(-r * 0.35, 0.0) + Vector2(cos(t6), sin(t6)) * (r * 0.9))
-			"oval":
-				for i in 18:
-					var t7 := i * TAU / 18.0
-					pts.append(Vector2(cos(t7), sin(t7) * 0.66) * r)
-			_:
-				for i in 16:
-					var t8 := i * TAU / 16.0
-					pts.append(Vector2(cos(t8), sin(t8)) * r)
-		var out := PackedVector2Array()
-		for q in pts:
-			out.append(q)
-		return out
-
 
 static func make(game_id: String, world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
 	match game_id:
@@ -370,11 +328,7 @@ static func _burst(fx: Control, global_pos: Vector2, element: Dictionary) -> voi
 # ============ 1) اختر الصحيح — 4 خيارات في صف أفقي ============
 
 static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
-	Ui.say("اضغطي على %s" % element["label"])
 	var root := _column(10)
-	var prompt := Ui.label("أين %s؟" % element["label"], 22)
-	root.add_child(prompt)
-	Ui.speakable(prompt, "أين %s؟" % element["label"])
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 12)
@@ -456,15 +410,11 @@ static func choose(world_id: int, element: Dictionary, on_done: Callable, on_mis
 # ============ 2) وضعها في مكانها (اسحبيها إلى الصندوق) ============
 
 static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
-	Ui.say("اسحبي %s إلى الصندوق" % element["label"])
 	var item_color := Color.html(str(element["color"]))
 	var border_color := item_color
 	if item_color.r > 0.93 and item_color.g > 0.93 and item_color.b > 0.93:
 		border_color = Color("D9D2C7")
 	var root := _column(10)
-	var prompt := Ui.label("اسحبي %s إلى الصندوق" % element["label"], 24)
-	root.add_child(prompt)
-	Ui.speakable(prompt, "اسحبي %s إلى الصندوق" % element["label"])
 
 	var board := Control.new()
 	board.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -663,11 +613,7 @@ static func drag(world_id: int, element: Dictionary, on_done: Callable, on_mista
 # ============ 3) أين اختفى؟ — الغميضة بالكؤوس الشفافة ============
 
 static func complete(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
-	Ui.say("أين %s؟ انظري جيداً" % element["label"])
 	var root := _column(4)
-	var prompt := Ui.label("انظري أين %s؟" % element["label"], 22)
-	root.add_child(prompt)
-	Ui.speakable(prompt, "انظري أين %s؟" % element["label"])
 
 	# العرضة قبل التمويه: العنصر يمينًا والكؤوس يسارًا (تخطيط عرضي)
 	var cup_h := 118.0
@@ -731,7 +677,6 @@ static func complete(world_id: int, element: Dictionary, on_done: Callable, on_m
 	var st := {
 		"arena": arena,
 		"top_holder": top_holder,
-		"prompt": prompt,
 		"hint": hint,
 		"element": element,
 		"world": world_id,
@@ -843,10 +788,6 @@ static func _shell_run(st: Dictionary) -> void:
 	var fade := top.create_tween()
 	fade.tween_property(top, "modulate", Color(1, 1, 1, 0.0), 0.40)
 
-	var prompt: Label = st["prompt"]
-	var element: Dictionary = st["element"]
-	prompt.text = "أين %s؟" % element["label"]
-
 	# ٢) يُرفع الكأس الذي تحته العنصر — ترى الطفل أي كوب يحمل الهدف
 	var cup1: Button = st["cups"][1]
 	var cy: Array = st["cup1_y"]
@@ -888,7 +829,6 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 	var b: Button = st["cups"][cup_id]
 	if cup_id == 1:
 		st["revealed"] = cup_id
-	var prompt: Label = st["prompt"]
 	if cup_id != 1:
 		on_mistake.call()
 		(st["hint"] as Label).visible = true
@@ -902,7 +842,6 @@ static func _shell_tap(cup_id: int, st: Dictionary, on_done: Callable, on_mistak
 				b.modulate = Color.WHITE
 		)
 		return
-	prompt.text = "هل هو هنا؟"
 	(st["hint"] as Label).visible = false
 	var vis: CupView = st["visuals"][cup_id]
 	vis.border_color = Color("66BB6A")
@@ -977,19 +916,14 @@ static func _floating_game(world_id: int, element: Dictionary, on_done: Callable
 	var els := Content.elements_for(world_id)
 
 	var root := _column(6)
-	var prompt_text := "انقري بالونات %s" % element["label"] if is_balloon else "انقري فقاعات %s" % element["label"]
-	Ui.say(prompt_text)
-	# رأس أفقي: التعليمة والعدّاد في صف واحد لتوفير ارتفاع اللعب
+	# رأس أفقي: العدّاد وحده في الصف (لا تعليمة مكتوبة تحت شريط اللعبة)
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 10)
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(header)
-	var prompt := Ui.label(prompt_text, 22)
-	prompt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(prompt)
-	Ui.speakable(prompt, prompt_text)
 	var counter := Ui.label("0 / 5", 26, world_color)
 	counter.custom_minimum_size = Vector2(92, 0)
+	counter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(counter)
 
 	var box := Control.new()
@@ -1164,14 +1098,7 @@ static func _weighted_element(els: Array, element: Dictionary, rng: RandomNumber
 # ============ 6) ذاكرة البطاقات (معاينة سريعة) ============
 
 static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
-	var prompt_text := "انظري جيداً ثم ابحثي عن الزوج"
-	Ui.say(prompt_text)
 	var root := _column(8)
-	var prompt := Ui.label("احفظي البطاقات", 22)
-	prompt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root.add_child(prompt)
-	Ui.speakable_live(prompt, func() -> String: return prompt.text)
 
 	# زوجان فقط
 	var pairs := 2
@@ -1366,8 +1293,6 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 		again.visible = true
 		for ci in total_cards:
 			render.call(ci)
-		prompt.text = "أين الزوج المطابق لـ %s؟" % element["label"]
-		Ui.say(prompt.text)
 	)
 	return root
 
@@ -1375,12 +1300,8 @@ static func memory(world_id: int, element: Dictionary, on_done: Callable, on_mis
 # ============ 7) عدّ واختر العدد ============
 
 static func count(world_id: int, element: Dictionary, on_done: Callable, on_mistake: Callable, fx: Control = null) -> Control:
-	Ui.say("عُدي واحدة واحدة")
 	var count_n: int = int(element["id"]) if world_id == 3 else ((int(element["id"]) * 7) % 9) + 2
 	var root := _column(4)
-	var prompt := Ui.label("كم عددهم؟", 22)
-	root.add_child(prompt)
-	Ui.speakable(prompt, "كم عددهم؟")
 
 	var rows_box := VBoxContainer.new()
 	rows_box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1470,8 +1391,6 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 	stack.add_theme_constant_override("separation", 4)
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom.add_child(stack)
-	var tap_hint := Ui.label("انقري على كل واحدة لتحدّيها", 18, Ui.INK_SOFT)
-	stack.add_child(tap_hint)
 	var options_row := HBoxContainer.new()
 	options_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	options_row.add_theme_constant_override("separation", 14)
@@ -1496,8 +1415,6 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 		opts = [wrong_one, count_n]
 
 	var show_options := func() -> void:
-		prompt.text = "اختر العدد من بين الرقمين"
-		tap_hint.visible = false
 		options_row.visible = true
 		for o in opts:
 			var val: int = int(o)

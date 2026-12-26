@@ -1,13 +1,13 @@
 class_name Scenery
 extends Control
 
-## ديكور حيّ لخريطة المستويات الأفقية: شمس عند البداية، غيوم تعبر السماء،
-## شجرة عند النهاية، وزهور على حافتي الطريق. كل عنصر قابل للمس فينبض ويتكلم.
+## ديكور حيّ لخريطة المستويات الأفقية: غيوم تعبر السماء، شجرة عند النهاية،
+## وزهور في النصف السفلي من الطريق. كل عنصر قابل للمس فينبض ويتكلم.
+## الشمس/القمر انتقلت إلى الشريط العلوي (SkyBadge في Main) ولم يعد لها رسم هنا.
 
 const PULSE := 0.7
 
 var t := 0.0
-var _sun := 0.0
 var _clouds: Array = []
 var _tree := 0.0
 var _flowers: Array = []
@@ -20,7 +20,6 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	t += delta
-	_sun = maxf(0.0, _sun - delta)
 	_tree = maxf(0.0, _tree - delta)
 	for i in _clouds.size():
 		_clouds[i] = maxf(0.0, float(_clouds[i]) - delta)
@@ -40,19 +39,13 @@ func _ensure() -> void:
 
 # ============ المواقع (مشتركة بين الرسم واللمس) ============
 
-## الشمس في أعلى يمين الخريطة (بداية الرحلة)
-func _sun_pos() -> Vector2:
-	var y := clampf(size.y * 0.27, 60.0, 92.0)
-	return Vector2(maxf(64.0, size.x - 46.0), y)
-
-
-## الغيوم موزّعة على عرض الخريطة في شريط السماء العلوي
+## الغيوم في شريط السماء فوق المسار (أعلى الخريطة حيث لا عقد)
 func _cloud_pos(i: int) -> Vector2:
 	var drift := sin(t * 0.5 + i * 2.1) * 14.0
 	var fracs := [0.16, 0.48, 0.78]
-	var ys := [0.24, 0.40, 0.22]
+	var ys := [0.13, 0.165, 0.105]
 	var x := size.x * float(fracs[i % 3]) + drift
-	var y := clampf(size.y * float(ys[i % 3]), 60.0, 112.0)
+	var y := clampf(size.y * float(ys[i % 3]), 22.0, 46.0)
 	return Vector2(clampf(x, 26.0, maxf(26.0, size.x - 26.0)), y)
 
 
@@ -61,35 +54,33 @@ func _tree_pos() -> Vector2:
 	return Vector2(26.0, size.y - 2.0)
 
 
-## زهرة كل ~190 نقطة على امتداد الخريطة
+## عدد الزهور بحسب عرض الخريطة
 func _flower_count() -> int:
 	return maxi(2, int(size.x / 190.0))
 
 
-## الزهور تتناوب بين الحافة السفلية والحافة العلوية (أسفل شريط العناوين)
+## زهرة كل ~190 نقطة على امتداد الخريطة — كلها في النصف السفلي بصفّين قرب الحافة
 func _flower_pos(i: int) -> Vector2:
 	var n := _flower_count()
 	var x := 70.0 + i * 190.0
 	if n > 1:
 		x = minf(x, maxf(70.0, size.x - 30.0))
-	var y := size.y - 18.0 if i % 2 == 0 else 56.0
+	var y := size.y - 16.0 if i % 2 == 0 else size.y - 38.0
 	return Vector2(x, y)
 
 
 # ============ اللمس ============
 
-## معرّف العنصر تحت النقطة: 0 الشمس، 1..3 الغيوم، 4 الشجرة، 5+ الزهور؛ أو -1
+## معرّف العنصر تحت النقطة: 0..2 الغيوم، 3 الشجرة، 4+ الزهور؛ أو -1
 func hit_test(pos: Vector2) -> int:
-	if pos.distance_to(_sun_pos()) < 34.0:
-		return 0
 	for i in 3:
 		if pos.distance_to(_cloud_pos(i)) < 34.0:
-			return 1 + i
+			return i
 	if pos.distance_to(_tree_pos() + Vector2(0, -50)) < 48.0:
-		return 4
+		return 3
 	for i in _flower_count():
 		if pos.distance_to(_flower_pos(i)) < 20.0:
-			return 5 + i
+			return 4 + i
 	return -1
 
 
@@ -98,20 +89,16 @@ func react(id: int) -> bool:
 		return false
 	_ensure()
 	match id:
-		0:
-			_sun = PULSE
-			Ui.say("القمر" if _night() else "الشمس")
-			Ui.sfx(self, "sparkle", 1.15)
-		1, 2, 3:
-			_clouds[id - 1] = PULSE
+		0, 1, 2:
+			_clouds[id] = PULSE
 			Ui.say("السحابة")
 			Ui.sfx(self, "pop", 1.3)
-		4:
+		3:
 			_tree = PULSE
 			Ui.say("الشجرة")
 			Ui.sfx(self, "pop", 0.9)
 		_:
-			var fi := id - 5
+			var fi := id - 4
 			if fi < _flowers.size():
 				_flowers[fi] = PULSE
 			# اسم اللون يعلّم لونًا إضافيًا بلا شاشة
@@ -127,10 +114,6 @@ func _draw() -> void:
 	if size.x < 40.0 or size.y < 60.0:
 		return
 	_ensure()
-	if _night():
-		_draw_moon()
-	else:
-		_draw_sun()
 	for i in 3:
 		_draw_cloud(i)
 	_draw_tree()
@@ -138,34 +121,10 @@ func _draw() -> void:
 		_draw_flower(i)
 
 
-## هل الوقت ليلًا؟ (يحدد الشمس أو القمر)
+## هل الوقت ليلًا؟ (يغيّر لون الغيوم فقط — الشمس/القمر في الشريط العلوي)
 func _night() -> bool:
 	var h := int(Time.get_time_dict_from_system()["hour"])
 	return h < 6 or h >= 18
-
-
-func _draw_moon() -> void:
-	var c := _sun_pos()
-	var boost := _sun / PULSE
-	draw_circle(c, 18.0 + boost * 2.0, Color("F4EBD0"))
-	draw_circle(c + Vector2(7.0, -4.0), 15.0 + boost * 2.0, Color("FBF6EF"))
-	for i in 5:
-		var a := t * 0.12 + i * TAU / 5.0
-		var sp := c + Vector2(cos(a), sin(a)) * (40.0 + 6.0 * sin(t + i))
-		draw_circle(sp, 1.6 + 1.2 * absf(sin(t * 2.0 + i)), Color("F2E3A0"))
-
-
-func _draw_sun() -> void:
-	var c := _sun_pos()
-	var boost := _sun / PULSE
-	var rot := t * 0.25 + boost * 1.4
-	for i in 8:
-		var a := rot + i * TAU / 8.0
-		var p1 := c + Vector2(cos(a), sin(a)) * (28.0 + boost * 2.0)
-		var p2 := c + Vector2(cos(a), sin(a)) * (36.0 + boost * 9.0)
-		draw_line(p1, p2, Color("F7C948"), 3.0, true)
-	draw_circle(c, 20.0 + boost * 2.5, Color("FFD86B"))
-	draw_circle(c + Vector2(-6, -6), 6.0, Color("FFE9A8"))
 
 
 func _draw_cloud(i: int) -> void:
