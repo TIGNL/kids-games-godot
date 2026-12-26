@@ -1393,6 +1393,8 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 	var tapped: Array = []
 	var show_options_box: Array = []
 	var all_done := [false]
+	# قفل مشترك: بعد الإجابة الصحيحة لا يُحسب أي ضغط خاطئ آخر
+	var solved := [false]
 	var correct_opts: Array = []
 
 	for row_start in range(0, count_n, 5):
@@ -1526,9 +1528,10 @@ static func count(world_id: int, element: Dictionary, on_done: Callable, on_mist
 					press_at[0] = ob.get_global_transform() * mouse.position
 			)
 			ob.pressed.connect(func() -> void:
-				if opt_answered[0]:
+				if solved[0] or opt_answered[0]:
 					return
 				if val == count_n:
+					solved[0] = true
 					opt_answered[0] = true
 					wrong_label.visible = false
 					Ui.sfx(ob, "sparkle")

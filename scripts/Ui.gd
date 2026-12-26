@@ -441,6 +441,9 @@ static func sfx(parent: Node, sound: String, pitch: float = 1.0) -> void:
 			return
 		_streams[sound] = stream
 	# عدد صغير من القنوات يُعاد استخدامها بدل قناة جديدة لكل فرقعة
+	for i in range(_sfx_pool.size() - 1, -1, -1):
+		if not is_instance_valid(_sfx_pool[i]):
+			_sfx_pool.remove_at(i)
 	var p: AudioStreamPlayer = null
 	for q in _sfx_pool:
 		if is_instance_valid(q) and not (q as AudioStreamPlayer).playing:

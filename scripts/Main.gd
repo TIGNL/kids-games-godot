@@ -448,6 +448,16 @@ func _show_map() -> void:
 		_build_map()
 	else:
 		_refresh_map()
+		# الخريطة خارج الشاشة الآن: نعيد التوزيع يدويًا لتصحيح موضع المستوى الجديد
+		if _map_layout.is_valid():
+			_map_layout.call()
+		# عودة من مستوى: الخريطة تتبع المستوى الجديد إن تغيّر
+		var now := _current_target()
+		var nk := "%d_%d" % [now.x, now.y]
+		if nk != _last_target:
+			_last_target = nk
+			_map_scroll_token += 1
+			_settle_initial_scroll.call_deferred(_current_node_x, true, _map_scroll_token)
 	_set_screen(_map_root)
 
 
@@ -1536,7 +1546,7 @@ func _show_celebration(big: bool = false) -> void:
 	if pnl >= Content.elements_for(_world).size():
 		pnw = _world + 1
 		pnl = 0
-	if pnw <= Content.WORLDS.size() and _stars_for(pnw, pnl + 1) == 0:
+	if pnw <= Content.WORLDS.size() and _stars_for(pnw, pnl + 1) == 0 and not (_unlock_count >= 0 and _global_index(pnw, pnl) >= _unlock_count):
 		next_label = str(Content.elements_for(pnw)[pnl]["label"])
 	var buttons_row := HBoxContainer.new()
 	buttons_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1595,14 +1605,21 @@ func _show_celebration(big: bool = false) -> void:
 		elif ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed:
 			_confetti(fx, (ev as InputEventMouseButton).position)
 	)
-	get_tree().create_timer(0.3).timeout.connect(func() -> void: _confetti(fx, Vector2(320.0, 298.0)))
+	get_tree().create_timer(0.3).timeout.connect(func() -> void: _confetti_rel(fx, Vector2(0.5, 0.83)))
 	if big:
-		get_tree().create_timer(0.7).timeout.connect(func() -> void: _confetti(fx, Vector2(140.0, 306.0)))
-		get_tree().create_timer(1.1).timeout.connect(func() -> void: _confetti(fx, Vector2(500.0, 306.0)))
+		get_tree().create_timer(0.7).timeout.connect(func() -> void: _confetti_rel(fx, Vector2(0.22, 0.85)))
+		get_tree().create_timer(1.1).timeout.connect(func() -> void: _confetti_rel(fx, Vector2(0.78, 0.85)))
 	add_child(overlay)
 	_celebration = overlay
 	Ui.spring_buttons(overlay)
 	Ui.pop_in.call_deferred(center, 0.4, 0.66)
+
+
+## قصاصات من موقع نسبي داخل طبقة المؤثرات (تعمل على كل أبعاد الشاشة)
+func _confetti_rel(fx: Control, rel: Vector2) -> void:
+	if fx == null or not is_instance_valid(fx):
+		return
+	_confetti(fx, fx.size * rel)
 
 
 func _confetti(fx: Control, pos: Vector2) -> void:

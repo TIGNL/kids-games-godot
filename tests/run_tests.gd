@@ -15,6 +15,29 @@ func check(cond: bool, test_name: String) -> void:
 		print("FAIL  ", test_name)
 
 
+## يجمع أزرار اللعبة في العدّ: خانات العناصر (بلا حد أدنى) وخيارا الرقمين (بحد أدنى)
+func _collect_buttons(node: Node, items: Array, options: Array) -> void:
+	if node is Button:
+		var b := node as Button
+		if b.custom_minimum_size.x > 0.0:
+			options.append(b)
+		else:
+			items.append(b)
+	for c in node.get_children():
+		_collect_buttons(c, items, options)
+
+
+## أول نص مكتوب داخل عنصر (للمقارنة مع رقم الخيار)
+func _first_label(node: Node) -> String:
+	if node is Label:
+		return (node as Label).text
+	for c in node.get_children():
+		var t := _first_label(c)
+		if t != "":
+			return t
+	return ""
+
+
 func _initialize() -> void:
 	print("TESTS START")
 	_watchdog()
@@ -147,6 +170,38 @@ func _run() -> void:
 				seeded += 1
 	check(seeded >= 2, "two balloons spawn immediately on open")
 	fg.queue_free()
+	await process_frame
+
+	# v34: لعبة العدّ — لا يُحسب خطأ بعد الإجابة الصحيحة (قفل مشترك للخيارات)
+	var count_mistakes := [0]
+	var count_root: Control = Games.count(3, Content.elements_for(3)[2], func() -> void: pass, func() -> void: count_mistakes[0] += 1)
+	root.add_child(count_root)
+	await process_frame
+	var item_btns: Array = []
+	var option_btns: Array = []
+	_collect_buttons(count_root, item_btns, option_btns)
+	check(item_btns.size() == 3, "count has three items to tap")
+	for ib in item_btns:
+		(ib as Button).emit_signal("pressed")
+	await process_frame
+	# الخيارات تظهر بعد اكتمال العدّ
+	item_btns = []
+	option_btns = []
+	_collect_buttons(count_root, item_btns, option_btns)
+	check(option_btns.size() == 2, "count shows two number options")
+	var correct_btn: Button = null
+	var wrong_btn: Button = null
+	for ob in option_btns:
+		if _first_label(ob as Control) == "3":
+			correct_btn = ob
+		else:
+			wrong_btn = ob
+	check(correct_btn != null and wrong_btn != null, "count options include the right number")
+	if correct_btn != null and wrong_btn != null:
+		correct_btn.emit_signal("pressed")
+		wrong_btn.emit_signal("pressed")
+		check(count_mistakes[0] == 0, "wrong option locked after the correct answer")
+	count_root.queue_free()
 	await process_frame
 
 	print("FAILS: ", fails)
